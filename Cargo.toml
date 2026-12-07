@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/tuetoken-core"]
+members = ["crates/tuetoken-core", "crates/tokenpolicy"]
 resolver = "2"

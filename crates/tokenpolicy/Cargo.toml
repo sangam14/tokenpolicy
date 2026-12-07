@@ -1,0 +1,23 @@
+[package]
+name = "tokenpolicy"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pure-Rust tokenizer-aware policy engine and CLI"
+
+[features]
+default = ["tuetoken"]
+tuetoken = ["dep:tuetoken-core"]
+
+[dependencies]
+tuetoken-core = { path = "../tuetoken-core", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yml = "0.0.12"
+toml = "0.8"
+regex = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+tuetoken-core = { path = "../tuetoken-core" }

@@ -1,0 +1,90 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum TokenizerError {
+    #[error("tokenizer error: {0}")]
+    Backend(String),
+    #[error("invalid token id: {0}")]
+    InvalidTokenId(u32),
+}
+
+/// Backend-agnostic tokenizer interface for `tokenpolicy`.
+pub trait Tokenizer: Send + Sync {
+    fn name(&self) -> &str;
+    fn vocab_size(&self) -> usize;
+    fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, TokenizerError>;
+    fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, TokenizerError>;
+    fn count_tokens(&self, text: &str, add_special_tokens: bool) -> Result<usize, TokenizerError> {
+        Ok(self.encode(text, add_special_tokens)?.len())
+    }
+    fn id_to_token(&self, id: u32) -> Option<&str>;
+    fn token_to_id(&self, token: &str) -> Option<u32>;
+    fn special_tokens(&self) -> &[String];
+    fn is_special_token(&self, id: u32) -> bool;
+}
+
+#[cfg(feature = "tuetoken")]
+pub struct TueTokenAdapter {
+    name: String,
+    inner: tuetoken_core::TueTokenizer,
+}
+
+#[cfg(feature = "tuetoken")]
+impl TueTokenAdapter {
+    pub fn new(name: impl Into<String>, inner: tuetoken_core::TueTokenizer) -> Self {
+        Self {
+            name: name.into(),
+            inner,
+        }
+    }
+
+    pub fn inner(&self) -> &tuetoken_core::TueTokenizer {
+        &self.inner
+    }
+}
+
+#[cfg(feature = "tuetoken")]
+impl Tokenizer for TueTokenAdapter {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn vocab_size(&self) -> usize {
+        self.inner.vocab_size()
+    }
+
+    fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, TokenizerError> {
+        self.inner
+            .encode(text, add_special_tokens)
+            .map_err(|e| TokenizerError::Backend(e.to_string()))
+    }
+
+    fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, TokenizerError> {
+        self.inner.decode(ids, skip_special_tokens).map_err(|e| match e {
+            tuetoken_core::TueTokenError::InvalidTokenId(id) => TokenizerError::InvalidTokenId(id),
+            other => TokenizerError::Backend(other.to_string()),
+        })
+    }
+
+    fn count_tokens(&self, text: &str, add_special_tokens: bool) -> Result<usize, TokenizerError> {
+        self.inner
+            .count_tokens(text, add_special_tokens)
+            .map_err(|e| TokenizerError::Backend(e.to_string()))
+    }
+
+    fn id_to_token(&self, id: u32) -> Option<&str> {
+        self.inner.id_to_token(id)
+    }
+
+    fn token_to_id(&self, token: &str) -> Option<u32> {
+        self.inner.token_to_id(token)
+    }
+
+    fn special_tokens(&self) -> &[String] {
+        self.inner.special_tokens()
+    }
+
+    fn is_special_token(&self, id: u32) -> bool {
+        self.inner.is_special_token(id)
+    }
+}
