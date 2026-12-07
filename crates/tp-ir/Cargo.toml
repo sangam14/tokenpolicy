@@ -3,6 +3,9 @@ name = "tp-ir"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-ir subsystem crate"
+description = "Typed intermediate representation and bytecode program for TokenPolicy"
 
 [dependencies]
+tp-unicode = { path = "../tp-unicode" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

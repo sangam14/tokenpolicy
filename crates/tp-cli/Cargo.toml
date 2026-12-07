@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 tp-policy = { path = "../tp-policy" }
+tp-compiler = { path = "../tp-compiler" }
 tp-tokenizer = { path = "../tp-tokenizer" }
 tp-unicode = { path = "../tp-unicode" }
 tuetoken-core = { path = "../tuetoken-core" }

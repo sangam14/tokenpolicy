@@ -3,6 +3,16 @@ name = "tp-compiler"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-compiler subsystem crate"
+description = "Compiles PolicyConfig and policy packs into validated tp-ir PolicyProgram"
 
 [dependencies]
+tp-ir = { path = "../tp-ir" }
+tp-policy = { path = "../tp-policy", default-features = false }
+tp-unicode = { path = "../tp-unicode" }
+tp-automata = { path = "../tp-automata" }
+thiserror = "2"
+
+[dev-dependencies]
+tp-vm = { path = "../tp-vm" }
+tp-tokenizer = { path = "../tp-tokenizer" }
+tuetoken-core = { path = "../tuetoken-core" }

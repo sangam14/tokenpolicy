@@ -96,3 +96,16 @@ fn inspect_prints_json_diagnostics_and_exits_0() {
     assert_eq!(tokens[0]["end"], 5);
     assert!(v["guard_findings"].is_array());
 }
+
+#[test]
+fn compile_outputs_valid_ir_program_json() {
+    let out = Command::new(BIN)
+        .args(["compile", "--policy", POLICY, "--tokenizer", TOKENIZER])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["name"], "strict");
+    assert!(v["instructions"].is_array());
+    assert!(!v["restricted_specials"].as_array().unwrap().is_empty());
+}

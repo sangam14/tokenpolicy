@@ -52,6 +52,18 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Compile a policy config into a validated tp-ir PolicyProgram JSON.
+    Compile {
+        /// Path to policy config (.json, .yaml/.yml, .toml)
+        #[arg(long)]
+        policy: PathBuf,
+        /// Optional HuggingFace tokenizer.json to extract special tokens
+        #[arg(long)]
+        tokenizer: Option<PathBuf>,
+        /// Optional output file path (prints to stdout if omitted)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Serialize)]
@@ -200,6 +212,27 @@ fn run() -> Result<u8, String> {
                 for gf in &out.guard_findings {
                     println!("  [guard {:?}] {}", gf.kind, gf.message);
                 }
+            }
+            Ok(0)
+        }
+        Commands::Compile {
+            policy,
+            tokenizer,
+            out,
+        } => {
+            let specials = match tokenizer {
+                Some(ref tok_path) => load_adapter(tok_path)?.special_tokens().to_vec(),
+                None => Vec::new(),
+            };
+            let prog = tp_compiler::load_and_compile_file(&policy, &specials)
+                .map_err(|e| format!("compile error: {e}"))?;
+            let json = serde_json::to_string_pretty(&prog)
+                .map_err(|e| format!("JSON serialization error: {e}"))?;
+            if let Some(out_path) = out {
+                std::fs::write(&out_path, json)
+                    .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
+            } else {
+                println!("{json}");
             }
             Ok(0)
         }

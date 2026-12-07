@@ -3,6 +3,12 @@ name = "tp-vm"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-vm subsystem crate"
+description = "Deterministic bounded-step bytecode VM for TokenPolicy"
 
 [dependencies]
+tp-ir = { path = "../tp-ir" }
+tp-automata = { path = "../tp-automata" }
+tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
+tp-unicode = { path = "../tp-unicode" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

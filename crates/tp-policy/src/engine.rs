@@ -151,7 +151,11 @@ impl<T: Tokenizer> PolicyEngine<T> {
 
         Ok(EvaluationResult {
             verdict,
-            sanitized_text: if any_sanitized { Some(working.clone()) } else { None },
+            sanitized_text: if any_sanitized && verdict != Verdict::Block {
+                Some(working.clone())
+            } else {
+                None
+            },
             token_count,
             byte_count: working.len(),
             findings,

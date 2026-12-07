@@ -488,6 +488,7 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
+ "tp-compiler",
  "tp-policy",
  "tp-tokenizer",
  "tp-unicode",
@@ -497,6 +498,16 @@ dependencies = [
 [[package]]
 name = "tp-compiler"
 version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "tp-automata",
+ "tp-ir",
+ "tp-policy",
+ "tp-tokenizer",
+ "tp-unicode",
+ "tp-vm",
+ "tuetoken-core",
+]
 
 [[package]]
 name = "tp-detector"
@@ -513,6 +524,11 @@ version = "0.1.0"
 [[package]]
 name = "tp-ir"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tp-unicode",
+]
 
 [[package]]
 name = "tp-policy"
@@ -560,6 +576,14 @@ dependencies = [
 [[package]]
 name = "tp-vm"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tp-automata",
+ "tp-ir",
+ "tp-tokenizer",
+ "tp-unicode",
+]
 
 [[package]]
 name = "tuetoken-core"
