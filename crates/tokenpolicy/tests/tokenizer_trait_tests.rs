@@ -14,4 +14,8 @@ fn tuetoken_adapter_implements_tokenizer_trait() {
         dyn_tok.count_tokens("hello", false).unwrap(),
         dyn_tok.encode("hello", false).unwrap().len()
     );
+    let (ids, offsets) = dyn_tok.encode_with_offsets("hello", false).unwrap();
+    assert_eq!(ids.len(), offsets.len());
+    assert_eq!(offsets, vec![(0, 5)]);
+    assert_eq!(dyn_tok.vocab().len(), dyn_tok.vocab_size());
 }

@@ -400,6 +400,113 @@ impl TueTokenizer {
         Ok(out)
     }
 
+    /// Encode text into token IDs along with `(start, end)` UTF-8 byte offsets in `text`.
+    pub fn encode_with_offsets(
+        &self,
+        text: &str,
+        add_special_tokens: bool,
+    ) -> Result<(Vec<u32>, Vec<(usize, usize)>), TueTokenError> {
+        let mut out = Vec::with_capacity(text.len() / 3 + 8);
+        let mut offsets = Vec::with_capacity(text.len() / 3 + 8);
+
+        if !add_special_tokens || self.special_ac.is_none() {
+            self.encode_fragment_with_offsets(text, 0, &mut out, &mut offsets);
+            return Ok((out, offsets));
+        }
+
+        let ac = self.special_ac.as_ref().unwrap();
+        let mut last = 0usize;
+        let n = text.len();
+
+        for m in ac.find_iter(text) {
+            let ms = m.start();
+            let me = m.end();
+            if ms < last {
+                continue;
+            }
+            let pat = m.pattern().as_usize();
+            let mut start = ms;
+            let mut end = me;
+            if self.special_lstrip[pat] {
+                start = last + text[last..start].trim_end().len();
+            }
+            if self.special_rstrip[pat] {
+                end = n - text[end..].trim_start().len();
+            }
+            if start > last {
+                self.encode_fragment_with_offsets(&text[last..start], last, &mut out, &mut offsets);
+            }
+            out.push(self.special_ids[pat]);
+            offsets.push((ms, me));
+            last = end;
+        }
+        if last < n {
+            self.encode_fragment_with_offsets(&text[last..], last, &mut out, &mut offsets);
+        }
+        Ok((out, offsets))
+    }
+
+    fn push_chunk_with_offsets(
+        &self,
+        chunk: &[u8],
+        base: usize,
+        out: &mut Vec<u32>,
+        offsets: &mut Vec<(usize, usize)>,
+    ) {
+        let before = out.len();
+        self.merge_chunk(chunk, out);
+        let chunk_end = base + chunk.len();
+        let mut cursor = base;
+        for &id in &out[before..] {
+            let len = self
+                .byte_span
+                .get(id as usize)
+                .map(|&(_, l)| l as usize)
+                .unwrap_or(0);
+            let next = (cursor + len).min(chunk_end);
+            offsets.push((cursor, next));
+            cursor = next;
+        }
+    }
+
+    fn encode_fragment_with_offsets(
+        &self,
+        text: &str,
+        base_offset: usize,
+        out: &mut Vec<u32>,
+        offsets: &mut Vec<(usize, usize)>,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let normalized = self.normalizer.apply(text);
+        if matches!(normalized, std::borrow::Cow::Borrowed(_)) {
+            if let Some(ref pipe) = self.pretok_pipe {
+                if pipe.is_slice_only() {
+                    let ranges = pipe.chunk_ranges(text);
+                    let bytes = text.as_bytes();
+                    for (s, e) in ranges {
+                        self.push_chunk_with_offsets(
+                            &bytes[s..e],
+                            base_offset + s,
+                            out,
+                            offsets,
+                        );
+                    }
+                    return;
+                }
+            } else {
+                self.push_chunk_with_offsets(text.as_bytes(), base_offset, out, offsets);
+                return;
+            }
+        }
+        // Fallback when normalization or a transforming pre-tokenizer alters byte lengths.
+        let before = out.len();
+        self.encode_fragment_into(text, out);
+        let span = (base_offset, base_offset + text.len());
+        offsets.resize(offsets.len() + (out.len() - before), span);
+    }
+
     /// Encode ordinary text without special-token splitting.
     pub fn encode_ordinary(&self, text: &str) -> Result<Vec<u32>, TueTokenError> {
         let mut out = Vec::with_capacity(text.len() / 3 + 8);
@@ -487,6 +594,26 @@ impl TueTokenizer {
 
     pub fn is_special_token(&self, id: u32) -> bool {
         self.special_skip_mask.get(id as usize).copied().unwrap_or(false)
+    }
+
+    /// Iterate over all `(id, token)` entries in the vocabulary.
+    pub fn iter_vocab(&self) -> impl Iterator<Item = (u32, &str)> + '_ {
+        self.vocab
+            .iter()
+            .enumerate()
+            .filter_map(|(id, slot)| slot.as_deref().map(|tok| (id as u32, tok)))
+    }
+
+    /// Return the decoded raw bytes for a token ID, if present in the vocabulary.
+    pub fn token_bytes(&self, id: u32) -> Option<&[u8]> {
+        let idx = id as usize;
+        if idx >= self.vocab.len() || self.vocab[idx].is_none() {
+            return None;
+        }
+        let (start, len) = self.byte_span[idx];
+        let s = start as usize;
+        let e = s + len as usize;
+        Some(&self.byte_arena[s..e])
     }
 }
 

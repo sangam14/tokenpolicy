@@ -77,3 +77,31 @@ fn handles_rank_inverted_merges_over_64_bytes() {
     let efg_id = tok.token_to_id("efg").unwrap();
     assert_eq!(ids, vec![efg_id; 30]);
 }
+
+#[test]
+fn encode_with_offsets_tracks_exact_byte_spans_and_special_tokens() {
+    let tok = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let text = "hello <|endoftext|>!";
+    let (ids, offsets) = tok.encode_with_offsets(text, true).unwrap();
+    assert_eq!(ids.len(), offsets.len());
+    assert_eq!(ids, tok.encode(text, true).unwrap());
+    for (id, (start, end)) in ids.iter().zip(offsets.iter()) {
+        let slice = &text[*start..*end];
+        if tok.is_special_token(*id) {
+            assert_eq!(slice, "<|endoftext|>");
+        } else {
+            assert_eq!(slice.as_bytes(), tok.token_bytes(*id).unwrap());
+        }
+    }
+}
+
+#[test]
+fn iter_vocab_and_token_bytes_expose_vocabulary() {
+    let tok = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let entries: Vec<(u32, &str)> = tok.iter_vocab().collect();
+    assert_eq!(entries.len(), tok.vocab_size());
+    let special_id = tok.token_to_id("<|endoftext|>").unwrap();
+    assert!(entries.contains(&(special_id, "<|endoftext|>")));
+    assert_eq!(tok.token_bytes(special_id), Some(b"<|endoftext|>".as_slice()));
+    assert_eq!(tok.token_bytes(u32::MAX), None);
+}

@@ -13,12 +13,24 @@ pub trait Tokenizer: Send + Sync {
     fn name(&self) -> &str;
     fn vocab_size(&self) -> usize;
     fn encode(&self, text: &str, add_special_tokens: bool) -> Result<Vec<u32>, TokenizerError>;
+    fn encode_with_offsets(
+        &self,
+        _text: &str,
+        _add_special_tokens: bool,
+    ) -> Result<(Vec<u32>, Vec<(usize, usize)>), TokenizerError> {
+        Err(TokenizerError::Backend(
+            "offsets not supported by this tokenizer".into(),
+        ))
+    }
     fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, TokenizerError>;
     fn count_tokens(&self, text: &str, add_special_tokens: bool) -> Result<usize, TokenizerError> {
         Ok(self.encode(text, add_special_tokens)?.len())
     }
     fn id_to_token(&self, id: u32) -> Option<&str>;
     fn token_to_id(&self, token: &str) -> Option<u32>;
+    fn vocab(&self) -> Vec<(u32, &str)> {
+        Vec::new()
+    }
     fn special_tokens(&self) -> &[String];
     fn is_special_token(&self, id: u32) -> bool;
 }
@@ -59,6 +71,16 @@ impl Tokenizer for TueTokenAdapter {
             .map_err(|e| TokenizerError::Backend(e.to_string()))
     }
 
+    fn encode_with_offsets(
+        &self,
+        text: &str,
+        add_special_tokens: bool,
+    ) -> Result<(Vec<u32>, Vec<(usize, usize)>), TokenizerError> {
+        self.inner
+            .encode_with_offsets(text, add_special_tokens)
+            .map_err(|e| TokenizerError::Backend(e.to_string()))
+    }
+
     fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, TokenizerError> {
         self.inner.decode(ids, skip_special_tokens).map_err(|e| match e {
             tuetoken_core::TueTokenError::InvalidTokenId(id) => TokenizerError::InvalidTokenId(id),
@@ -78,6 +100,10 @@ impl Tokenizer for TueTokenAdapter {
 
     fn token_to_id(&self, token: &str) -> Option<u32> {
         self.inner.token_to_id(token)
+    }
+
+    fn vocab(&self) -> Vec<(u32, &str)> {
+        self.inner.iter_vocab().collect()
     }
 
     fn special_tokens(&self) -> &[String] {

@@ -90,6 +90,9 @@ fn inspect_prints_json_diagnostics_and_exits_0() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v["token_count"].as_u64().unwrap() > 0);
     assert_eq!(v["byte_count"], 5);
-    assert!(v["tokens"].is_array());
+    let tokens = v["tokens"].as_array().unwrap();
+    assert!(!tokens.is_empty());
+    assert_eq!(tokens[0]["start"], 0);
+    assert_eq!(tokens[0]["end"], 5);
     assert!(v["guard_findings"].is_array());
 }

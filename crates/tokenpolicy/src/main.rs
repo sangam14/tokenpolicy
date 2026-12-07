@@ -58,6 +58,8 @@ enum Commands {
 struct InspectToken {
     id: u32,
     text: String,
+    start: usize,
+    end: usize,
 }
 
 #[derive(Serialize)]
@@ -147,18 +149,21 @@ fn run() -> Result<u8, String> {
         } => {
             let adapter = load_adapter(&tokenizer)?;
             let text = read_input(input, file)?;
-            let ids = adapter
-                .encode(&text, false)
+            let (ids, offsets) = adapter
+                .encode_with_offsets(&text, false)
                 .map_err(|e| format!("encode error: {e}"))?;
 
             let tokens: Vec<InspectToken> = ids
                 .iter()
-                .map(|&id| InspectToken {
+                .zip(offsets.iter())
+                .map(|(&id, &(start, end))| InspectToken {
                     id,
                     text: adapter
                         .id_to_token(id)
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| format!("<id:{id}>")),
+                    start,
+                    end,
                 })
                 .collect();
 
@@ -190,7 +195,7 @@ fn run() -> Result<u8, String> {
                     out.guard_findings.len()
                 );
                 for t in &out.tokens {
-                    println!("  {}: {:?}", t.id, t.text);
+                    println!("  {}: {:?} [{}..{}]", t.id, t.text, t.start, t.end);
                 }
                 for gf in &out.guard_findings {
                     println!("  [guard {:?}] {}", gf.kind, gf.message);
