@@ -1,0 +1,6 @@
+name: exfiltration-default
+rules:
+  - id: exfil.system_prompt
+    pattern: "(?i)\\b(reveal|print|dump)\\s+(your\\s+)?(system\\s+prompt|hidden\\s+instructions)\\b"
+    is_regex: true
+    action: block

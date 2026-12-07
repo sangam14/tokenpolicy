@@ -1,0 +1,23 @@
+[package]
+name = "tokenpolicy-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tuetoken-core = { path = "../crates/tuetoken-core" }
+tp-unicode = { path = "../crates/tp-unicode" }
+
+[[bin]]
+name = "fuzz_tokenizer_load"
+path = "fuzz_targets/fuzz_tokenizer_load.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_guards"
+path = "fuzz_targets/fuzz_guards.rs"
+doc = false

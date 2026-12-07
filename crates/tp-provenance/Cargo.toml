@@ -3,6 +3,9 @@ name = "tp-provenance"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-provenance subsystem crate"
+description = "Span and token-level trust provenance tracking for TokenPolicy"
 
 [dependencies]
+tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

@@ -3,6 +3,10 @@ name = "tp-capability"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-capability subsystem crate"
+description = "Capability-based tool and action authorization for TokenPolicy"
 
 [dependencies]
+tp-provenance = { path = "../tp-provenance" }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

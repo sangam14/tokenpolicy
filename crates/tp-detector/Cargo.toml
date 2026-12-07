@@ -3,6 +3,14 @@ name = "tp-detector"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-detector subsystem crate"
+description = "Prompt-injection, exfiltration, and obfuscation detector for TokenPolicy"
 
 [dependencies]
+tp-automata = { path = "../tp-automata" }
+tp-inference = { path = "../tp-inference" }
+tp-unicode = { path = "../tp-unicode" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,7 @@
+name: injection-default
+builtin_rules: true
+guards:
+  zero_width: sanitize
+  bidi_override: block
+special_tokens:
+  action: block

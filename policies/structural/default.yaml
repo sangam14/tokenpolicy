@@ -1,0 +1,4 @@
+name: structural-default
+max_tokens: 4096
+special_tokens:
+  action: block

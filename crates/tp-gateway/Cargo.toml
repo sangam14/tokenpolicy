@@ -3,6 +3,19 @@ name = "tp-gateway"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-gateway subsystem crate"
+description = "End-to-end LLM gateway enforcement pipeline for TokenPolicy"
 
 [dependencies]
+tp-policy = { path = "../tp-policy", default-features = false }
+tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
+tp-detector = { path = "../tp-detector" }
+tp-template = { path = "../tp-template" }
+tp-capability = { path = "../tp-capability" }
+tp-provenance = { path = "../tp-provenance" }
+tp-telemetry = { path = "../tp-telemetry" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+tuetoken-core = { path = "../tuetoken-core" }
+tp-tokenizer = { path = "../tp-tokenizer" }

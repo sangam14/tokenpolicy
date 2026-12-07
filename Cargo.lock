@@ -480,6 +480,12 @@ dependencies = [
 [[package]]
 name = "tp-capability"
 version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "thiserror",
+ "tp-provenance",
+]
 
 [[package]]
 name = "tp-cli"
@@ -512,14 +518,37 @@ dependencies = [
 [[package]]
 name = "tp-detector"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tp-automata",
+ "tp-inference",
+ "tp-unicode",
+]
 
 [[package]]
 name = "tp-gateway"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tp-capability",
+ "tp-detector",
+ "tp-policy",
+ "tp-provenance",
+ "tp-telemetry",
+ "tp-template",
+ "tp-tokenizer",
+ "tuetoken-core",
+]
 
 [[package]]
 name = "tp-inference"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "tp-ir"
@@ -549,14 +578,29 @@ dependencies = [
 [[package]]
 name = "tp-provenance"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tp-tokenizer",
+]
 
 [[package]]
 name = "tp-telemetry"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "tp-template"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tp-automata",
+ "tp-provenance",
+]
 
 [[package]]
 name = "tp-tokenizer"

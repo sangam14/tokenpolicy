@@ -3,6 +3,10 @@ name = "tp-template"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-template subsystem crate"
+description = "Chat-template rendering and structural boundary guards for TokenPolicy"
 
 [dependencies]
+tp-provenance = { path = "../tp-provenance" }
+tp-automata = { path = "../tp-automata" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

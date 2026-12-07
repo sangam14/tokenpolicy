@@ -1,0 +1,7 @@
+{
+  "name": "mini-bpe",
+  "vocab_size": 261,
+  "special_tokens": ["<|endoftext|>"],
+  "format": "huggingface-tokenizer-json",
+  "fixture_path": "crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json"
+}

@@ -1,0 +1,5 @@
+default_allow: false
+rules:
+  - tool: read_docs
+    min_trust: user
+    denied_arg_patterns: []

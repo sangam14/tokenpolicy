@@ -1,0 +1,7 @@
+name: unicode-default
+guards:
+  zero_width: sanitize
+  bidi_override: block
+  control_chars: sanitize
+  excessive_combining: sanitize
+  max_combining_marks: 4

@@ -3,6 +3,7 @@ name = "tp-inference"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "TokenPolicy tp-inference subsystem crate"
+description = "Pure-Rust feature extraction and lightweight scoring for TokenPolicy"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
