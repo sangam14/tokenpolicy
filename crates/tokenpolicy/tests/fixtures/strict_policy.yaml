@@ -1,0 +1,15 @@
+name: strict
+max_tokens: 64
+builtin_rules: true
+guards:
+  zero_width: sanitize
+  bidi_override: block
+  control_chars: sanitize
+special_tokens:
+  action: block
+rules:
+  - id: redact_secret
+    pattern: "SECRET_TOKEN"
+    is_regex: false
+    action: sanitize
+    replacement: "[REDACTED]"
