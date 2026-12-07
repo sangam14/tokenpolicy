@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/tuetoken-core"]
+resolver = "2"
