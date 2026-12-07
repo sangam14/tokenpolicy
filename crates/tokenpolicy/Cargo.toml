@@ -9,6 +9,11 @@ description = "Pure-Rust tokenizer-aware policy engine and CLI"
 default = ["tuetoken"]
 tuetoken = ["dep:tuetoken-core"]
 
+[[bin]]
+name = "tokenpolicy"
+path = "src/main.rs"
+required-features = ["tuetoken"]
+
 [dependencies]
 tuetoken-core = { path = "../tuetoken-core", optional = true }
 serde = { version = "1", features = ["derive"] }

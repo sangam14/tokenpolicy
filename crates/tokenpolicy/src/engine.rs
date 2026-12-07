@@ -145,10 +145,10 @@ impl<T: Tokenizer> PolicyEngine<T> {
             let b = working.len();
             if b > max_b && self.policy.max_bytes_action != Action::Allow {
                 let act = self.policy.max_bytes_action;
-                if act == Action::Block || (act == Action::Sanitize && !allow_sanitize) {
-                    blocked = true;
-                } else if act == Action::Warn {
+                if act == Action::Warn {
                     warned = true;
+                } else {
+                    blocked = true;
                 }
                 findings.push(Finding {
                     stage,
@@ -165,10 +165,10 @@ impl<T: Tokenizer> PolicyEngine<T> {
         if let Some(max_t) = self.policy.max_tokens {
             if token_count > max_t && self.policy.max_tokens_action != Action::Allow {
                 let act = self.policy.max_tokens_action;
-                if act == Action::Block || (act == Action::Sanitize && !allow_sanitize) {
-                    blocked = true;
-                } else if act == Action::Warn {
+                if act == Action::Warn {
                     warned = true;
+                } else {
+                    blocked = true;
                 }
                 findings.push(Finding {
                     stage,
@@ -189,17 +189,21 @@ impl<T: Tokenizer> PolicyEngine<T> {
             }
             for &id in &ids {
                 if self.tokenizer.is_special_token(id) {
-                    if let Some(tok_str) = self.tokenizer.id_to_token(id) {
-                        if !st_policy.allowed.iter().any(|a| a == tok_str)
-                            && !hit_tokens.iter().any(|h| h == tok_str)
-                        {
-                            hit_tokens.push(tok_str.to_string());
-                        }
+                    let label = self
+                        .tokenizer
+                        .id_to_token(id)
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| format!("<id:{id}>"));
+                    if !st_policy.allowed.iter().any(|a| a == &label)
+                        && !hit_tokens.iter().any(|h| h == &label)
+                    {
+                        hit_tokens.push(label);
                     }
                 }
             }
 
             if !hit_tokens.is_empty() {
+                hit_tokens.sort_by(|a, b| b.len().cmp(&a.len()));
                 match st_policy.action {
                     Action::Sanitize if allow_sanitize => {
                         for tok in &hit_tokens {

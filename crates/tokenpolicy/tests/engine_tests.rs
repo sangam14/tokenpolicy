@@ -152,3 +152,53 @@ fn successful_sanitize_returns_sanitize_verdict_and_text() {
         Some("my ssn is [REDACTED]")
     );
 }
+
+#[test]
+fn special_token_id_without_surface_string_is_still_caught() {
+    struct OpaqueSpecialTokenizer {
+        specials: Vec<String>,
+    }
+    impl Tokenizer for OpaqueSpecialTokenizer {
+        fn name(&self) -> &str { "opaque" }
+        fn vocab_size(&self) -> usize { 257 }
+        fn encode(&self, _text: &str, _add: bool) -> Result<Vec<u32>, TokenizerError> {
+            Ok(vec![256])
+        }
+        fn decode(&self, _ids: &[u32], _skip: bool) -> Result<String, TokenizerError> {
+            Ok(String::new())
+        }
+        fn id_to_token(&self, _id: u32) -> Option<&str> { None }
+        fn token_to_id(&self, _tok: &str) -> Option<u32> { None }
+        fn special_tokens(&self) -> &[String] { &self.specials }
+        fn is_special_token(&self, id: u32) -> bool { id == 256 }
+    }
+
+    let policy = PolicyConfig {
+        special_tokens: SpecialTokenPolicy {
+            action: Action::Block,
+            allowed: vec![],
+        },
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, OpaqueSpecialTokenizer { specials: vec![] }).unwrap();
+    let res = engine.evaluate("anything").unwrap();
+    assert_eq!(res.verdict, Verdict::Block);
+    assert!(res.findings.iter().any(|f| f.rule_id == "special_tokens"));
+}
+
+#[test]
+fn special_tokens_sanitize_strips_longest_first() {
+    let mut tok = MockByteTokenizer::new();
+    tok.specials = vec!["<|im".into(), "<|im_start|>".into()];
+    let policy = PolicyConfig {
+        special_tokens: SpecialTokenPolicy {
+            action: Action::Sanitize,
+            allowed: vec![],
+        },
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, tok).unwrap();
+    let res = engine.evaluate("hi <|im_start|>!").unwrap();
+    assert_eq!(res.verdict, Verdict::Sanitize);
+    assert_eq!(res.sanitized_text.as_deref(), Some("hi !"));
+}

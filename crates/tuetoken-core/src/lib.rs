@@ -197,6 +197,15 @@ impl TueTokenizer {
                 max_id = max_id.max(id as usize);
             }
         }
+        let sparse_limit = (vocab_map.len() + raw.added_tokens.len())
+            .saturating_mul(8)
+            .saturating_add(4096)
+            .min(2_000_000);
+        if max_id > sparse_limit {
+            return Err(TueTokenError::InvalidTokenizer(format!(
+                "token id {max_id} exceeds sparse vocab limit ({sparse_limit})"
+            )));
+        }
         let vocab_size = if vocab_map.is_empty() && raw.added_tokens.is_empty() {
             0
         } else {
@@ -224,6 +233,9 @@ impl TueTokenizer {
             let (Some(id), Some(content)) = (at.id, at.content) else {
                 continue;
             };
+            if content.is_empty() {
+                continue;
+            }
             let idx = id as usize;
             if idx < vocab.len() && vocab[idx].is_none() {
                 vocab[idx] = Some(content.clone());
@@ -259,16 +271,21 @@ impl TueTokenizer {
             let ch = byte_to_bytelevel_char(b, &c2b);
             let mut s = [0u8; 4];
             let key = ch.encode_utf8(&mut s);
-            if let Some(&id) = token_to_id.get(key) {
-                singleton[b as usize] = id as i32;
-                singleton_u32[b as usize] = id;
-            }
+            let Some(&id) = token_to_id.get(key) else {
+                return Err(TueTokenError::InvalidTokenizer(format!(
+                    "missing ByteLevel single-byte token for byte 0x{b:02x}"
+                )));
+            };
+            singleton[b as usize] = id as i32;
+            singleton_u32[b as usize] = id;
         }
 
         let mut merges = Vec::new();
+        let mut produce_max = vec![0u32; vocab_size];
+        let mut consume_min = vec![u32::MAX; vocab_size];
         if let Some(raw_merges) = model.merges {
             merges.reserve(raw_merges.len());
-            for entry in &raw_merges {
+            for (rank, entry) in raw_merges.iter().enumerate() {
                 let (a, b) = parse_merge_entry(entry)?;
                 let mut merged = String::with_capacity(a.len() + b.len());
                 merged.push_str(&a);
@@ -278,12 +295,24 @@ impl TueTokenizer {
                     token_to_id.get(&b),
                     token_to_id.get(&merged),
                 ) {
+                    let r = rank as u32;
+                    if (t1 as usize) < vocab_size {
+                        consume_min[t1 as usize] = consume_min[t1 as usize].min(r);
+                    }
+                    if (t2 as usize) < vocab_size {
+                        consume_min[t2 as usize] = consume_min[t2 as usize].min(r);
+                    }
+                    if (tg as usize) < vocab_size {
+                        produce_max[tg as usize] = produce_max[tg as usize].max(r);
+                    }
                     merges.push((t1, t2, tg));
                 }
             }
         }
+        let monotonic = (0..vocab_size)
+            .all(|id| produce_max[id] == 0 || produce_max[id] < consume_min[id]);
         let mut map = bpe::MergeMap::new_with_opts(&merges, true, false);
-        let byte_fast = map.init_byte_tables(&singleton, &merges, true);
+        let byte_fast = monotonic && map.init_byte_tables(&singleton, &merges, monotonic);
 
         let mut byte_arena = Vec::new();
         let mut byte_span = vec![(0u32, 0u32); vocab_size];
@@ -386,12 +415,17 @@ impl TueTokenizer {
             bpe::merge_bytes_into(chunk, &self.singleton_u32, &self.map, out);
             return;
         }
-        let mut tokens: Vec<u32> = chunk.iter().map(|&b| self.singleton_u32[b as usize]).collect();
+        let orig_tokens: Vec<u32> = chunk.iter().map(|&b| self.singleton_u32[b as usize]).collect();
+        let mut tokens = orig_tokens.clone();
         let mut ranks = Vec::new();
         let mut ntok = Vec::new();
         let mut src = Vec::new();
         let mut nrank = Vec::new();
-        let _ = bpe::merge(&mut tokens, &self.map, &mut ranks, &mut ntok, &mut src, &mut nrank);
+        if !bpe::merge(&mut tokens, &self.map, &mut ranks, &mut ntok, &mut src, &mut nrank) {
+            tokens = orig_tokens;
+            let mut scratch = bpe::CanonScratch::default();
+            bpe::merge_canonical(&mut tokens, &self.map, &mut scratch);
+        }
         out.extend_from_slice(&tokens);
     }
 
@@ -407,14 +441,7 @@ impl TueTokenizer {
                 self.merge_chunk(chunk_bytes, out);
             });
         } else {
-            let b = s.as_bytes();
-            let mut pos = 0;
-            while pos < b.len() {
-                let end = pretok::next_chunk_end(self.pretok, b, pos);
-                let end = end.max(pos + 1).min(b.len());
-                self.merge_chunk(&b[pos..end], out);
-                pos = end;
-            }
+            self.merge_chunk(s.as_bytes(), out);
         }
     }
 

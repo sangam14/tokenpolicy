@@ -165,6 +165,16 @@ impl PolicyConfig {
     }
 
     pub fn validate(&self) -> Result<(), PolicyError> {
+        if self.max_tokens_action == Action::Sanitize {
+            return Err(PolicyError::Parse(
+                "max_tokens_action cannot be 'sanitize' (use 'warn' or 'block')".into(),
+            ));
+        }
+        if self.max_bytes_action == Action::Sanitize {
+            return Err(PolicyError::Parse(
+                "max_bytes_action cannot be 'sanitize' (use 'warn' or 'block')".into(),
+            ));
+        }
         for rule in self.effective_rules() {
             if rule.is_regex {
                 regex::Regex::new(&rule.pattern).map_err(|source| PolicyError::InvalidRegex {
