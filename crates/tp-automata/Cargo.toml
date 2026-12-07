@@ -1,0 +1,11 @@
+[package]
+name = "tp-automata"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Multi-pattern Aho-Corasick and RegexSet automata for TokenPolicy"
+
+[dependencies]
+aho-corasick = "1"
+regex = "1"
+thiserror = "2"

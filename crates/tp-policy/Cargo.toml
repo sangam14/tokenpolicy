@@ -1,0 +1,25 @@
+[package]
+name = "tp-policy"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Policy configuration and 3-stage evaluation engine for TokenPolicy"
+
+[features]
+default = ["tuetoken"]
+tuetoken = ["tp-tokenizer/tuetoken", "dep:tuetoken-core"]
+
+[dependencies]
+tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
+tp-unicode = { path = "../tp-unicode" }
+tp-automata = { path = "../tp-automata" }
+tuetoken-core = { path = "../tuetoken-core", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yml = "0.0.12"
+toml = "0.8"
+regex = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tuetoken-core = { path = "../tuetoken-core" }

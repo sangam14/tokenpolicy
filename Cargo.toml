@@ -1,3 +1,20 @@
 [workspace]
-members = ["crates/tuetoken-core", "crates/tokenpolicy"]
+members = [
+    "crates/tuetoken-core",
+    "crates/tp-tokenizer",
+    "crates/tp-ir",
+    "crates/tp-unicode",
+    "crates/tp-automata",
+    "crates/tp-policy",
+    "crates/tp-compiler",
+    "crates/tp-vm",
+    "crates/tp-provenance",
+    "crates/tp-template",
+    "crates/tp-detector",
+    "crates/tp-inference",
+    "crates/tp-gateway",
+    "crates/tp-capability",
+    "crates/tp-telemetry",
+    "crates/tp-cli",
+]
 resolver = "2"

@@ -1,0 +1,19 @@
+[package]
+name = "tp-cli"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "TokenPolicy CLI binary"
+
+[[bin]]
+name = "tokenpolicy"
+path = "src/main.rs"
+
+[dependencies]
+tp-policy = { path = "../tp-policy" }
+tp-tokenizer = { path = "../tp-tokenizer" }
+tp-unicode = { path = "../tp-unicode" }
+tuetoken-core = { path = "../tuetoken-core" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

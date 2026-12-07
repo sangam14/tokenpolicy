@@ -1,0 +1,17 @@
+[package]
+name = "tp-tokenizer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Backend-agnostic Tokenizer trait and TueTokenAdapter for TokenPolicy"
+
+[features]
+default = ["tuetoken"]
+tuetoken = ["dep:tuetoken-core"]
+
+[dependencies]
+tuetoken-core = { path = "../tuetoken-core", optional = true }
+thiserror = "2"
+
+[dev-dependencies]
+tuetoken-core = { path = "../tuetoken-core" }

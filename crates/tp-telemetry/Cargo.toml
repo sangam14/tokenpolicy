@@ -1,0 +1,8 @@
+[package]
+name = "tp-telemetry"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "TokenPolicy tp-telemetry subsystem crate"
+
+[dependencies]
