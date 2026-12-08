@@ -1,20 +1,122 @@
 # TokenPolicy
 
-Pure-Rust, tokenizer-aware policy engine and CLI backed by `tuetoken-core` (a PyO3-free MIT-licensed fork of `tuetoken-org/tuetoken`).
+> **Ordinary tokenizers produce token IDs. TokenPolicy produces token IDs accompanied by security metadata.**
 
-## Workspace Layout
+**TokenPolicy** is a pure-Rust, zero-PyO3, tokenizer-aware security and policy engine for LLM inputs, templates, and tool capabilities. It embeds `tuetoken-core` — a PyO3-free, MIT-licensed fork of [`tuetoken-org/tuetoken`](https://github.com/tuetoken-org/tuetoken) — behind a backend-agnostic `Tokenizer` trait (`tp-tokenizer`), and enforces policies across a 16-crate workspace.
 
-- `crates/tuetoken-core`: Pure-Rust BPE engine, byte-offset tracking, and vocabulary APIs
-- `crates/tp-tokenizer`: Backend-agnostic `Tokenizer` trait + `TueTokenAdapter`
-- `crates/tp-unicode`: Stage 1 Unicode & obfuscation guards
-- `crates/tp-automata`: Multi-pattern `AhoCorasick` and `RegexSet` automata
-- `crates/tp-policy`: Policy config loader (JSON/YAML/TOML) and 3-stage `PolicyEngine`
-- `crates/tp-cli`: `tokenpolicy` CLI (`check`, `inspect`)
-- `crates/tp-{ir,compiler,vm,provenance,template,detector,inference,gateway,capability,telemetry}`: Modular subsystem crates
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full dependency DAG and pipeline diagrams.
+
+## Core Innovation: Security-Aware Token IR
+
+Instead of returning bare integer IDs (`Vec<u32>`), TokenPolicy emits a **`SecurityTokenStream`** (`tp-ir`) where every `SecurityToken` pairs:
+
+- **`id` & `surface`**: Tokenizer ID and decoded/vocabulary surface
+- **`span`**: UTF-8 byte range `ByteSpan { start, end }`
+- **`trust`**: Provenance `TrustLevel` (`System > Developer > User > Retrieved > ToolOutput`)
+- **`flags`**: `TokenFlags` (`SPECIAL`, `UNICODE_OBFUSCATED`, `PATTERN_MATCHED`, `SANITIZED`, `CROSSES_TRUST_BOUNDARY`)
+- **`rule_hits`**: Deduplicated Stage 1 guard and Stage 2/3 rule IDs overlapping the token
+
+## How Evaluation Works (3 Stages)
+
+1. **Stage 1 — Unicode & Obfuscation Guards (`tp-unicode`)**: Scans/strips zero-width characters, bidirectional overrides, disallowed control characters, and excessive combining marks *before* pattern rules run, recording working-text spans/edit points.
+2. **Stage 2 — Automata, Budgets & Special Tokens (`tp-automata`, `tp-policy`, `tp-vm`)**: Evaluates `max_bytes`, `max_tokens`, restricted special tokens, `LiteralAutomaton` (`aho-corasick` leftmost-longest), and `RegexAutomaton` (`RegexSet` + literal `NoExpand` replacement).
+3. **Stage 3 — Post-Sanitization Re-Evaluation**: Whenever Stage 2 mutates text, the engine re-tokenizes and re-checks budgets/rules once (bounded) so sanitization can never push token counts over `max_tokens` or introduce violations. Cross-trust boundary tokens (`CROSSES_TRUST_BOUNDARY`) are flagged and optionally blocked (`block_cross_boundary_tokens`).
+
+## 16-Crate Workspace
+
+| Crate | Responsibility |
+|-------|----------------|
+| `tuetoken-core` | Pure-Rust BPE engine (`TueTokenizer`), byte offsets, and vocabulary APIs (`MIT`, `Copyright (c) 2026 Vadim Borisov`) |
+| `tp-tokenizer` | Backend-agnostic `Tokenizer` trait + optional `TueTokenAdapter` (`tuetoken` feature) |
+| `tp-unicode` | Stage 1 Unicode/obfuscation scanner & sanitizer + `Action` / `GuardConfig` |
+| `tp-automata` | Single-pass `LiteralAutomaton` (`aho-corasick`) and `RegexAutomaton` (`RegexSet`) with edit-span tracking |
+| `tp-ir` | Security-aware Token IR (`SecurityTokenStream`, `TokenFlags`, `TrustLevel`, `remap_span`) & `PolicyProgram` bytecode IR |
+| `tp-provenance` | `ProvenanceMap`, `crosses_trust_boundary`, edit remapping, and `build_security_token_stream` |
+| `tp-policy` | JSON/YAML/TOML `PolicyConfig` loader, opt-in `builtin_rules()`, and 3-stage `PolicyEngine` |
+| `tp-compiler` | Compiles `PolicyConfig` + tokenizer special tokens into validated `tp-ir::PolicyProgram` |
+| `tp-vm` | Deterministic bounded-step bytecode VM (`CompiledProgram`, `Vm`) with `PolicyEngine` parity |
+| `tp-template` | ChatML `TemplateBuilder` with `ProvenanceMap` tagging and `DelimiterInjection` blocking |
+| `tp-capability` | `CapabilityGuard` enforcing tool allowlists, minimum `TrustLevel`, and denied argument regexes |
+| `tp-inference` | Pure-Rust text feature extraction (`TextFeatures`) and `LinearScorer` |
+| `tp-detector` | Multi-signal injection, exfiltration, and obfuscation risk scoring (`Detector`) |
+| `tp-telemetry` | Thread-safe `TelemetrySink` with atomic verdict/token counters and `AuditEvent` history |
+| `tp-gateway` | End-to-end `Gateway` combining `PolicyEngine`, `Detector`, `TemplateBuilder`, `CapabilityGuard`, and `TelemetrySink` |
+| `tp-cli` | `tokenpolicy` CLI (`check`, `inspect`, `compile`, `--ir`, `--json`) |
+
+Additional workspace directories:
+- `policies/{structural,injection,unicode,exfiltration,capability}/` — curated YAML policy packs
+- `datasets/{benign,adversarial,multilingual}/` — offline JSONL evaluation samples
+- `models/manifests/` — tokenizer model manifest metadata
+- `verification/{kani,verus}/` — formal Kani proof harness & Verus Stage 3 invariant specification
+- `fuzz/`, `benches/`, `examples/` — `cargo-fuzz` targets, benchmark placeholder, and CLI usage example
 
 ## Quick Start
 
+### Run the Workspace Test Suite
+
 ```bash
 cargo test --workspace
-cargo run -p tp-cli -- check --tokenizer <tokenizer.json> --policy <policy.yaml> --input "hello"
 ```
+
+Verify feature isolation (pure-Rust library crates without `tuetoken-core`) and zero `pyo3` dependencies:
+
+```bash
+cargo check -p tp-tokenizer --no-default-features
+cargo check -p tp-policy --no-default-features
+cargo check -p tp-gateway --no-default-features
+cargo tree --workspace | grep -i pyo3 || echo "NO_PYO3"
+```
+
+### CLI Usage (`tokenpolicy`)
+
+```bash
+# Check input against a policy and emit Security-aware Token IR JSON
+cargo run -p tp-cli -- check \
+  --tokenizer crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json \
+  --policy policies/injection/default.yaml \
+  --input "hello" \
+  --ir --json
+
+# Inspect tokens, byte offsets, Unicode guards, and Token IR
+cargo run -p tp-cli -- inspect \
+  --tokenizer crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json \
+  --input $'ig\u200bnore' \
+  --ir --json
+
+# Compile a policy config into a validated tp-ir PolicyProgram JSON
+cargo run -p tp-cli -- compile \
+  --policy policies/injection/default.yaml \
+  --tokenizer crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json
+```
+
+CLI `check` exit codes:
+- `0` — `allow`, `warn`, or `sanitize` (after Stage 3 passes)
+- `1` — `block`
+- `2` — config, tokenizer, or I/O error
+
+### Library Example
+
+```rust
+use tp_policy::engine::PolicyEngine;
+use tp_policy::policy::PolicyConfig;
+use tp_tokenizer::TueTokenAdapter;
+use tuetoken_core::TueTokenizer;
+
+let core = TueTokenizer::from_file("crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json")?;
+let adapter = TueTokenAdapter::new("mini-bpe", core);
+let policy = PolicyConfig::from_file("policies/injection/default.yaml")?;
+
+let engine = PolicyEngine::new(policy, adapter)?;
+let result = engine.evaluate("hello")?;
+
+println!("verdict={:?} tokens={}", result.verdict, result.token_count);
+for tok in &result.token_ir.tokens {
+    println!("{:?} {}..{} {:?} {:?}", tok.id, tok.span.start, tok.span.end, tok.trust, tok.flags);
+}
+```
+
+## License & Attribution
+
+- Workspace crates (`tp-*`) are licensed under the [MIT License](LICENSE).
+- `crates/tuetoken-core` is forked from [`tuetoken-org/tuetoken`](https://github.com/tuetoken-org/tuetoken) with all PyO3 bindings removed and preserves its [MIT License](crates/tuetoken-core/LICENSE) (`Copyright (c) 2026 Vadim Borisov`).
+- `deny.toml` explicitly forbids `pyo3`, `pyo3-ffi`, and `pyo3-build-config`.
