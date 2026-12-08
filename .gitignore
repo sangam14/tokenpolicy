@@ -1,4 +1,5 @@
 /target
+**/.lake/
 .superpowers/
 docs/superpowers/
 **/*.rs.bk

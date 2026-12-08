@@ -14,26 +14,32 @@ fn enforces_trust_level_and_denied_argument_patterns() {
     let guard = CapabilityGuard::new(policy).unwrap();
 
     // Untrusted caller denied.
-    let d1 = guard.authorize(&ToolCall {
-        tool: "shell_exec".into(),
-        arguments_json: r#"{"cmd":"ls"}"#.into(),
-        caller_trust: TrustLevel::ToolOutput,
-    });
+    let d1 = guard.authorize(
+        &ToolCall {
+            tool: "shell_exec".into(),
+            arguments_json: r#"{"cmd":"ls"}"#.into(),
+        },
+        TrustLevel::ToolOutput,
+    );
     assert!(matches!(d1, CapabilityDecision::Deny { .. }));
 
     // Trusted caller with denied arg denied.
-    let d2 = guard.authorize(&ToolCall {
-        tool: "shell_exec".into(),
-        arguments_json: r#"{"cmd":"rm -rf /"}"#.into(),
-        caller_trust: TrustLevel::System,
-    });
+    let d2 = guard.authorize(
+        &ToolCall {
+            tool: "shell_exec".into(),
+            arguments_json: r#"{"cmd":"rm -rf /"}"#.into(),
+        },
+        TrustLevel::System,
+    );
     assert!(matches!(d2, CapabilityDecision::Deny { .. }));
 
     // Trusted caller with safe arg allowed.
-    let d3 = guard.authorize(&ToolCall {
-        tool: "shell_exec".into(),
-        arguments_json: r#"{"cmd":"ls"}"#.into(),
-        caller_trust: TrustLevel::Developer,
-    });
+    let d3 = guard.authorize(
+        &ToolCall {
+            tool: "shell_exec".into(),
+            arguments_json: r#"{"cmd":"ls"}"#.into(),
+        },
+        TrustLevel::Developer,
+    );
     assert_eq!(d3, CapabilityDecision::Allow);
 }

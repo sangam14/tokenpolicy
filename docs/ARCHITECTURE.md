@@ -2,6 +2,8 @@
 
 **TokenPolicy** is a pure-Rust, tokenizer-aware security and policy engine for LLM inputs, templates, and tool capabilities. **Its central innovation is Security-aware Token IR (`SecurityTokenStream`)**: instead of bare integer token IDs (`Vec<u32>`), TokenPolicy emits every token paired with its UTF-8 byte span, `TrustLevel` provenance, security bitflags (`SPECIAL`, `UNICODE_OBFUSCATED`, `PATTERN_MATCHED`, `SANITIZED`, `CROSSES_TRUST_BOUNDARY`), and matched rule/guard attributions. It embeds a pure-Rust MIT-licensed fork of `tuetoken` (`tuetoken-core`) behind a backend-agnostic `Tokenizer` trait (`tp-tokenizer`), with `pyo3`, `pyo3-ffi`, and `pyo3-build-config` explicitly banned in [deny.toml](file:///Users/apple/tokenpolicy/deny.toml).
 
+Operational assumptions and detector limitations are documented in the [threat model](THREAT_MODEL.md); tokenizer integration examples and compatibility expectations are in [TOKENIZER_INTEGRATIONS.md](TOKENIZER_INTEGRATIONS.md) and [API_STABILITY.md](API_STABILITY.md).
+
 ## 1. Crate Dependency Architecture (16-Crate Acyclic DAG)
 
 Every arrow below reflects an actual dependency in `crates/*/Cargo.toml`. Dashed arrows (`-.->`) denote optional feature-gated edges (`tuetoken`, enabled by default).
@@ -87,7 +89,7 @@ flowchart LR
 - **`tp-capability`** (`crates/tp-capability`): `CapabilityGuard` enforcing per-tool allowlists, minimum `TrustLevel`, and denied argument regexes.
 - **`tp-inference`** (`crates/tp-inference`): `TextFeatures` and `LinearScorer`.
 - **`tp-detector`** (`crates/tp-detector`): Multi-signal injection/exfiltration/obfuscation detector.
-- **`tp-telemetry`** (`crates/tp-telemetry`): Atomic verdict/token counters and `AuditEvent` history.
+- **`tp-telemetry`** (`crates/tp-telemetry`): Atomic verdict/token counters and a bounded in-memory recent `AuditEvent` history.
 - **`tp-gateway`** (`crates/tp-gateway`): `Gateway` producing both `policy_result.token_ir` and `rendered_token_ir` while enforcing `CROSSES_TRUST_BOUNDARY` and capability checks.
 - **`tp-cli`** (`crates/tp-cli`): `tokenpolicy` CLI (`check`, `inspect`, `compile`, with `--ir` support for emitting `SecurityTokenStream`).
 

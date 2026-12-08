@@ -59,3 +59,36 @@ fn trust_ordering_and_token_provenance_mapping() {
     assert_eq!(toks[0].1, Some(TrustLevel::System));
     assert_eq!(toks[5].1, Some(TrustLevel::User));
 }
+
+#[test]
+fn remapping_unicode_edits_keeps_trust_ranges_on_character_boundaries() {
+    for removed in ["é", "🙂", "e\u{301}"] {
+        for replacement in ["", "x", "界🙂"] {
+            let prefix = "system:";
+            let suffix = " user";
+            let input = format!("{prefix}{removed}{suffix}");
+            let output = format!("{prefix}{replacement}{suffix}");
+            let edit_start = prefix.len();
+            let edit_end = edit_start + removed.len();
+            let mut map = ProvenanceMap::new();
+            map.push(0, edit_start, TrustLevel::System, "system");
+            map.push(edit_end, input.len(), TrustLevel::User, "user");
+
+            map.remap_after_edits(&[(
+                edit_start,
+                edit_end,
+                edit_start,
+                edit_start + replacement.len(),
+            )]);
+
+            let user = map
+                .spans()
+                .iter()
+                .find(|span| span.trust == TrustLevel::User)
+                .unwrap();
+            assert_eq!(&output[user.start..user.end], suffix);
+            assert!(output.is_char_boundary(user.start));
+            assert!(output.is_char_boundary(user.end));
+        }
+    }
+}

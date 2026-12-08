@@ -8,6 +8,7 @@ description = "End-to-end LLM gateway enforcement pipeline for TokenPolicy"
 [features]
 default = []
 http = ["dep:axum", "dep:tokio"]
+pq-tls = ["http", "dep:axum-server", "dep:rustls", "dep:rustls-pemfile"]
 
 [dependencies]
 tp-ir = { path = "../tp-ir" }
@@ -22,9 +23,15 @@ tp-telemetry = { path = "../tp-telemetry" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 axum = { version = "0.8", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"], optional = true }
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"], optional = true }
+rustls-pemfile = { version = "2", optional = true }
 
 [dev-dependencies]
 tuetoken-core = { path = "../tuetoken-core" }
 tp-tokenizer = { path = "../tp-tokenizer" }
 serde_json = "1"
+tower = { version = "0.5", features = ["util"] }
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }

@@ -133,3 +133,45 @@ fn remap_annotations_does_not_expand_span_ending_at_edit_start() {
     assert_eq!(anns[0].span, ByteSpan::new(0, 3));
     assert_eq!(anns[1].span, ByteSpan::new(13, 16));
 }
+
+#[test]
+fn remap_generated_unicode_edits_preserves_utf8_boundaries() {
+    use tp_ir::remap_annotations_after_edits;
+
+    for prefix in ["", "a", "界", "é🙂"] {
+        for removed in ["é", "🙂", "e\u{301}"] {
+            for replacement in ["", "x", "🛡️"] {
+                let input = format!("{prefix}{removed}尾");
+                let output = format!("{prefix}{replacement}尾");
+                let start = prefix.len();
+                let end = start + removed.len();
+                let edits = [(start, end, start, start + replacement.len())];
+                let mut annotations = vec![
+                    SpanAnnotation {
+                        span: ByteSpan::new(0, start),
+                        flags: TokenFlags::PATTERN_MATCHED,
+                        rule_id: Some("before".into()),
+                    },
+                    SpanAnnotation {
+                        span: ByteSpan::new(end, input.len()),
+                        flags: TokenFlags::SANITIZED,
+                        rule_id: Some("after".into()),
+                    },
+                ];
+
+                remap_annotations_after_edits(&mut annotations, &edits);
+
+                assert_eq!(annotations[0].span, ByteSpan::new(0, start));
+                assert_eq!(
+                    &output[annotations[1].span.start..annotations[1].span.end],
+                    "尾"
+                );
+                for annotation in &annotations {
+                    assert!(annotation.span.end <= output.len());
+                    assert!(output.is_char_boundary(annotation.span.start));
+                    assert!(output.is_char_boundary(annotation.span.end));
+                }
+            }
+        }
+    }
+}

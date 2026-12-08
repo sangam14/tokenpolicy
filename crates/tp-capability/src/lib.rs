@@ -30,10 +30,10 @@ pub struct CapabilityPolicy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolCall {
     pub tool: String,
     pub arguments_json: String,
-    pub caller_trust: TrustLevel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +68,9 @@ impl CapabilityGuard {
         })
     }
 
-    pub fn authorize(&self, call: &ToolCall) -> CapabilityDecision {
+    /// Authorize using trust derived by the application, never from untrusted
+    /// tool-call JSON.
+    pub fn authorize(&self, call: &ToolCall, caller_trust: TrustLevel) -> CapabilityDecision {
         let Some((rule, regexes)) = self.compiled.iter().find(|(r, _)| r.tool == call.tool) else {
             return if self.default_allow {
                 CapabilityDecision::Allow
@@ -79,11 +81,11 @@ impl CapabilityGuard {
             };
         };
 
-        if !call.caller_trust.is_at_least(rule.min_trust) {
+        if !caller_trust.is_at_least(rule.min_trust) {
             return CapabilityDecision::Deny {
                 reason: format!(
                     "caller trust {:?} insufficient for tool '{}' (requires {:?})",
-                    call.caller_trust, call.tool, rule.min_trust
+                    caller_trust, call.tool, rule.min_trust
                 ),
             };
         }

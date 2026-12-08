@@ -5,6 +5,7 @@
 **TokenPolicy** is a pure-Rust, zero-PyO3, tokenizer-aware security and policy engine for LLM inputs, templates, and tool capabilities. It embeds `tuetoken-core` — a PyO3-free, MIT-licensed fork of [`tuetoken-org/tuetoken`](https://github.com/tuetoken-org/tuetoken) — behind a backend-agnostic `Tokenizer` trait (`tp-tokenizer`), and enforces policies across a 16-crate workspace.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full dependency DAG and pipeline diagrams.
+Read the [threat model](docs/THREAT_MODEL.md), [tokenizer integration guide](docs/TOKENIZER_INTEGRATIONS.md), and [API stability policy](docs/API_STABILITY.md) before deploying or integrating a backend.
 
 ## Core Innovation: Security-Aware Token IR
 
@@ -39,7 +40,7 @@ Instead of returning bare integer IDs (`Vec<u32>`), TokenPolicy emits a **`Secur
 | `tp-capability` | `CapabilityGuard` enforcing tool allowlists, minimum `TrustLevel`, and denied argument regexes |
 | `tp-inference` | Pure-Rust text feature extraction (`TextFeatures`) and `LinearScorer` |
 | `tp-detector` | Multi-signal injection, exfiltration, and obfuscation risk scoring (`Detector`) |
-| `tp-telemetry` | Thread-safe `TelemetrySink` with atomic verdict/token counters and `AuditEvent` history |
+| `tp-telemetry` | Thread-safe `TelemetrySink` with atomic counters and bounded recent `AuditEvent` history |
 | `tp-gateway` | End-to-end `Gateway` combining `PolicyEngine`, `Detector`, `TemplateBuilder`, `CapabilityGuard`, and `TelemetrySink` |
 | `tp-cli` | `tokenpolicy` CLI (`check`, `inspect`, `compile`, `--ir`, `--json`) |
 
@@ -47,7 +48,7 @@ Additional workspace directories:
 - `policies/{structural,injection,unicode,exfiltration,capability}/` — curated YAML policy packs
 - `datasets/{benign,adversarial,multilingual}/` — offline JSONL evaluation samples
 - `models/manifests/` — tokenizer model manifest metadata
-- `verification/{kani,verus}/` — formal Kani proof harness & Verus Stage 3 invariant specification
+- `verification/{kani,verus,lean}/` — Kani proof harness, Verus specification, and a Lean 4 Stage 3 model
 - `fuzz/`, `benches/`, `examples/` — `cargo-fuzz` targets, benchmark placeholder, and CLI usage example
 
 ## Quick Start
@@ -67,6 +68,22 @@ cargo check -p tp-gateway --no-default-features
 cargo tree --workspace | grep -i pyo3 || echo "NO_PYO3"
 ```
 
+### Lean 4 model checks
+
+The standalone [`verification/lean`](verification/lean/) Lake project formalizes
+the gateway's Stage 3 re-evaluation control flow. It pins Lean 4.19.0 in
+`lean-toolchain`; `lake build` passed with that toolchain:
+
+```bash
+cd verification/lean
+lake build
+```
+
+These proofs establish properties of the Lean reference model, not the Rust
+implementation itself. Keep the model aligned with the Rust code; workspace
+tests and the existing Kani harness exercise Rust code, while the Verus file
+remains a separate specification.
+
 ### CLI Usage (`tokenpolicy`)
 
 ```bash
@@ -84,6 +101,8 @@ cargo run -p tp-cli -- serve \
   --manifest models/manifests/mini_bpe_manifest.json \
   --policy policies/injection/default.yaml \
   --capability policies/capability/default.yaml \
+  --tls-cert /path/to/fullchain.pem \
+  --tls-key /path/to/private-key.pem \
   --listen 127.0.0.1:8080
 
 # Inspect tokens, byte offsets, Unicode guards, and Token IR
@@ -97,6 +116,20 @@ cargo run -p tp-cli -- compile \
   --policy policies/injection/default.yaml \
   --tokenizer crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json
 ```
+
+The HTTP service defaults to detector report-only mode and accepts only
+`request_id` and `user_prompt` for evaluation. Detector blocking is configured
+server-side with `--detector-block-threshold`; evaluate any threshold against
+application data first. The CLI server requires TLS 1.3 with the
+`X25519MLKEM768` hybrid post-quantum key exchange and AES-256-GCM; it does not
+fall back to classical-only key exchange. Clients without that hybrid group
+cannot connect. TLS certificate signatures remain classical, so this protects
+session key establishment against harvest-now/decrypt-later attacks but does
+not provide post-quantum peer authentication. The service has no application
+authentication, so keep it private behind a trusted ingress that authenticates
+callers and restricts access to `/v1/metrics`. The library's plain HTTP
+`serve_with_config` path is intended only behind a trusted TLS-terminating
+ingress.
 
 CLI `check` exit codes:
 - `0` — `allow`, `warn`, or `sanitize` (after Stage 3 passes)
@@ -129,3 +162,4 @@ for tok in &result.token_ir.tokens {
 - Workspace crates (`tp-*`) are licensed under the [MIT License](LICENSE).
 - `crates/tuetoken-core` is forked from [`tuetoken-org/tuetoken`](https://github.com/tuetoken-org/tuetoken) with all PyO3 bindings removed and preserves its [MIT License](crates/tuetoken-core/LICENSE) (`Copyright (c) 2026 Vadim Borisov`).
 - `deny.toml` explicitly forbids `pyo3`, `pyo3-ffi`, and `pyo3-build-config`.
+- Each crate has a crate-level `README.md`; workspace compatibility expectations are in [docs/API_STABILITY.md](docs/API_STABILITY.md).

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use tp_capability::CapabilityPolicy;
-use tp_gateway::Gateway;
+use tp_gateway::{Gateway, GatewayConfig};
 use tp_ir::{ByteSpan, SecurityTokenStream, SpanAnnotation, TokenFlags};
 use tp_policy::engine::{Finding, PolicyEngine};
 use tp_policy::policy::{Action, GuardConfig, PolicyConfig, Verdict};
@@ -93,18 +93,30 @@ enum Commands {
         /// Path to HuggingFace tokenizer.json
         #[arg(long)]
         tokenizer: PathBuf,
-        /// Optional model manifest JSON to verify tokenizer integrity
+        /// Required model manifest JSON used to verify tokenizer integrity
         #[arg(long)]
-        manifest: Option<PathBuf>,
+        manifest: PathBuf,
         /// Path to policy config (.json, .yaml/.yml, .toml)
         #[arg(long)]
         policy: PathBuf,
+        /// PEM certificate chain used for the TLS server
+        #[arg(long, required = true)]
+        tls_cert: PathBuf,
+        /// PEM private key matching --tls-cert
+        #[arg(long, required = true)]
+        tls_key: PathBuf,
         /// Optional capability policy YAML/JSON file
         #[arg(long)]
         capability: Option<PathBuf>,
         /// Socket listen address
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: String,
+        /// Server-owned detector threshold in [0, 1]; omitted means report-only
+        #[arg(long)]
+        detector_block_threshold: Option<f64>,
+        /// Maximum HTTP request body size in bytes
+        #[arg(long, default_value_t = tp_gateway::http::DEFAULT_MAX_REQUEST_BYTES)]
+        max_request_bytes: usize,
     },
 }
 
@@ -394,23 +406,41 @@ fn run() -> Result<u8, String> {
             tokenizer,
             manifest,
             policy,
+            tls_cert,
+            tls_key,
             capability,
             listen,
+            detector_block_threshold,
+            max_request_bytes,
         } => {
-            let adapter = load_adapter(&tokenizer, manifest.as_ref())?;
+            let adapter = load_adapter(&tokenizer, Some(&manifest))?;
             let policy_cfg = PolicyConfig::from_file(&policy)
                 .map_err(|e| format!("failed to load policy {}: {e}", policy.display()))?;
             let cap_cfg = load_capability(capability.as_ref())?;
             let telemetry = Arc::new(TelemetrySink::new());
             let gw = Arc::new(
-                Gateway::new(policy_cfg, cap_cfg, adapter, telemetry)
-                    .map_err(|e| format!("gateway init error: {e}"))?,
+                Gateway::new_with_config(
+                    policy_cfg,
+                    cap_cfg,
+                    adapter,
+                    telemetry,
+                    GatewayConfig {
+                        detector_block_threshold,
+                    },
+                )
+                .map_err(|e| format!("gateway init error: {e}"))?,
             );
 
             let rt =
                 tokio::runtime::Runtime::new().map_err(|e| format!("tokio runtime error: {e}"))?;
-            rt.block_on(tp_gateway::http::serve(gw, &listen))
-                .map_err(|e| format!("server error: {e}"))?;
+            rt.block_on(tp_gateway::http::serve_pq_tls(
+                gw,
+                &listen,
+                tp_gateway::http::HttpConfig { max_request_bytes },
+                &tls_cert,
+                &tls_key,
+            ))
+            .map_err(|e| format!("server error: {e}"))?;
             Ok(0)
         }
     }

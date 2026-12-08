@@ -5,6 +5,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 /// `(start, end)` UTF-8 byte offset span in input text.
+/// Spans may overlap when multiple token IDs represent bytes within one scalar.
 pub type ByteOffset = (usize, usize);
 /// Token IDs paired with their corresponding UTF-8 byte offsets.
 pub type EncodedOffsets = (Vec<u32>, Vec<ByteOffset>);

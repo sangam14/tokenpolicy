@@ -48,3 +48,39 @@ fn model_manifest_verifies_sha256_vocab_and_special_tokens() {
         .unwrap_err();
     assert!(matches!(err, TokenizerError::ManifestMismatch(_)));
 }
+
+#[test]
+fn tokenizer_offsets_are_valid_utf8_spans_for_generated_unicode_inputs() {
+    let adapter = TueTokenAdapter::new(
+        "mini-bpe",
+        TueTokenizer::from_json_bytes(MINI_JSON).unwrap(),
+    );
+    for text in [
+        "",
+        "hello",
+        "é",
+        "🙂",
+        "e\u{301}",
+        "漢字かな",
+        "hello🙂世界",
+    ] {
+        let (ids, offsets) = adapter.encode_with_offsets(text, false).unwrap();
+        assert_eq!(ids.len(), offsets.len(), "input: {text:?}");
+
+        let mut previous_start = 0;
+        for &(start, end) in &offsets {
+            assert!(start <= end, "invalid span {start}..{end} for {text:?}");
+            assert!(end <= text.len(), "span exceeds input for {text:?}");
+            assert!(
+                text.is_char_boundary(start),
+                "start splits UTF-8 in {text:?}"
+            );
+            assert!(text.is_char_boundary(end), "end splits UTF-8 in {text:?}");
+            assert!(
+                start >= previous_start,
+                "offsets are out of order for {text:?}"
+            );
+            previous_start = start;
+        }
+    }
+}

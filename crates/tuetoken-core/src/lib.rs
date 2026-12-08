@@ -291,6 +291,21 @@ fn parse_merge_entry(val: &Value) -> Result<(String, String), TueTokenError> {
     }
 }
 
+fn align_offsets_to_utf8_boundaries(text: &str, offsets: &mut [(usize, usize)]) {
+    // Byte-level tokenization can split one UTF-8 scalar across multiple token IDs.
+    for (start, end) in offsets {
+        *start = (*start).min(text.len());
+        *end = (*end).clamp(*start, text.len());
+
+        while *start > 0 && !text.is_char_boundary(*start) {
+            *start -= 1;
+        }
+        while *end < text.len() && !text.is_char_boundary(*end) {
+            *end += 1;
+        }
+    }
+}
+
 impl TueTokenizer {
     /// Load a tokenizer from a HuggingFace `tokenizer.json` file.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, TueTokenError> {
@@ -581,7 +596,9 @@ impl TueTokenizer {
         Ok(out)
     }
 
-    /// Encode text into token IDs along with `(start, end)` UTF-8 byte offsets in `text`.
+    /// Encode text into token IDs along with UTF-8 byte offsets in `text`.
+    /// If one scalar maps to several byte-level tokens, their spans may overlap
+    /// so each range remains on a valid UTF-8 boundary.
     pub fn encode_with_offsets(
         &self,
         text: &str,
@@ -592,6 +609,7 @@ impl TueTokenizer {
 
         if !add_special_tokens || self.special_ac.is_none() {
             self.encode_fragment_with_offsets(text, 0, &mut out, &mut offsets);
+            align_offsets_to_utf8_boundaries(text, &mut offsets);
             return Ok((out, offsets));
         }
 
@@ -624,6 +642,7 @@ impl TueTokenizer {
         if last < n {
             self.encode_fragment_with_offsets(&text[last..], last, &mut out, &mut offsets);
         }
+        align_offsets_to_utf8_boundaries(text, &mut offsets);
         Ok((out, offsets))
     }
 

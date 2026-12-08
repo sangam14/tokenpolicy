@@ -1,8 +1,11 @@
 //! `tp-telemetry` — Structured audit events and atomic verdict counters.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+
+const DEFAULT_EVENT_CAPACITY: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -32,7 +35,6 @@ pub struct TelemetrySnapshot {
     pub total_tokens: u64,
 }
 
-#[derive(Default)]
 pub struct TelemetrySink {
     total_requests: AtomicU64,
     allow_count: AtomicU64,
@@ -40,12 +42,28 @@ pub struct TelemetrySink {
     sanitize_count: AtomicU64,
     block_count: AtomicU64,
     total_tokens: AtomicU64,
-    events: Mutex<Vec<AuditEvent>>,
+    event_capacity: usize,
+    events: Mutex<VecDeque<AuditEvent>>,
 }
 
 impl TelemetrySink {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_capacity(DEFAULT_EVENT_CAPACITY)
+    }
+
+    /// Create a sink retaining at most `event_capacity` recent events.
+    /// A capacity of zero disables event retention while preserving counters.
+    pub fn with_capacity(event_capacity: usize) -> Self {
+        Self {
+            total_requests: AtomicU64::new(0),
+            allow_count: AtomicU64::new(0),
+            warn_count: AtomicU64::new(0),
+            sanitize_count: AtomicU64::new(0),
+            block_count: AtomicU64::new(0),
+            total_tokens: AtomicU64::new(0),
+            event_capacity,
+            events: Mutex::new(VecDeque::with_capacity(event_capacity)),
+        }
     }
 
     pub fn record(&self, event: AuditEvent) {
@@ -66,8 +84,15 @@ impl TelemetrySink {
                 self.block_count.fetch_add(1, Ordering::Relaxed);
             }
         }
-        if let Ok(mut guard) = self.events.lock() {
-            guard.push(event);
+        if self.event_capacity > 0 {
+            let mut events = self
+                .events
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if events.len() == self.event_capacity {
+                events.pop_front();
+            }
+            events.push_back(event);
         }
     }
 
@@ -83,6 +108,17 @@ impl TelemetrySink {
     }
 
     pub fn recent_events(&self) -> Vec<AuditEvent> {
-        self.events.lock().map(|g| g.clone()).unwrap_or_default()
+        self.events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
+    }
+}
+
+impl Default for TelemetrySink {
+    fn default() -> Self {
+        Self::new()
     }
 }
