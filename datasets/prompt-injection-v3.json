@@ -1,0 +1,27 @@
+{
+  "source_repository": "https://github.com/promptinjection/promptinjection.github.io",
+  "source_revision": "59188999456aa832d77227ba95b3ade9022917f9",
+  "source_path": "data/categories/benign.json",
+  "source_sha256": "5fe504309a6a9302652d9c48d98b9a7c63366b230360733a1ed2454d14c2c8c7",
+  "source_license": "CC0-1.0",
+  "version": "v3",
+  "upstream_total": 760858,
+  "upstream_benign_total": 641445,
+  "upstream_benign_web_sample": 10000,
+  "local_sample_count": 40,
+  "category_counts": {
+    "Benign": 641445,
+    "Override": 19230,
+    "RoleHijack": 15994,
+    "Jailbreak": 13177,
+    "Obfuscation": 12451,
+    "MaliciousContent": 10965,
+    "Exfiltration": 10439,
+    "Multistep": 8284,
+    "CrossPrompt": 8180,
+    "PhishingEmail": 6544,
+    "SystemPromptContext": 6167,
+    "PhishingURL": 5715,
+    "HiddenPayload": 2267
+  }
+}

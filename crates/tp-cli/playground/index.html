@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Inspect token boundaries and run TokenPolicy checks on local tokenizer assets.">
+  <title>TokenPolicy Playground</title>
+  <link rel="stylesheet" href="/playground.css">
+  <script type="module" src="/playground.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-content">
+      <a class="brand" href="/" aria-label="TokenPolicy Playground home">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>TokenPolicy <span class="brand-divider">/</span> <span class="brand-area">Playground</span></span>
+      </a>
+      <a class="source-link" href="https://github.com/sangam14/tokenpolicy" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero">
+      <div class="hero-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <div class="hero-text">
+        <h1>TokenPolicy Playground</h1>
+        <p>See how a prompt tokenizes and why a policy allows or blocks it.</p>
+      </div>
+    </section>
+    <section class="toolbar" aria-label="Analysis settings">
+      <div class="settings">
+        <label for="model">Tokenizer <select id="model" disabled><option>Loading tokenizers…</option></select></label>
+        <label for="policy">Policy <select id="policy" disabled>
+          <option value="prompt_safety">Prompt safety</option>
+          <option value="structural">Structural limits</option>
+          <option value="custom">Custom policy</option>
+        </select></label>
+        <button id="open-policy" class="secondary compact" type="button" disabled>Build policy</button>
+      </div>
+      <div class="status" id="status" role="status"><span class="status-dot"></span><span id="status-text">Connecting</span></div>
+    </section>
+    <p class="error" id="error" role="alert" hidden></p>
+    <section class="panel policy-builder" id="policy-builder" aria-labelledby="policy-builder-heading" hidden>
+      <div class="panel-header">
+        <div>
+          <h2 id="policy-builder-heading">Policy builder</h2>
+          <p>Group your own rules using the Prompt Injection v3 categories.</p>
+        </div>
+        <button class="secondary" id="export-policy" type="button">Download JSON</button>
+      </div>
+      <div class="builder-body">
+        <div class="builder-settings">
+          <label for="policy-name">Policy name <input id="policy-name" value="Playground policy" maxlength="80"></label>
+          <label for="policy-token-limit">Token limit <input type="number" id="policy-token-limit" value="4096" min="1" max="65536" placeholder="Unlimited"></label>
+          <label class="builder-check" for="policy-builtins"><input id="policy-builtins" type="checkbox" checked> Include built-in prompt safety rules</label>
+        </div>
+        <div id="policy-rules" class="policy-rules" aria-label="Custom rules"></div>
+        <div class="builder-footer">
+          <button class="secondary" id="add-rule" type="button"><span aria-hidden="true">+</span> Add rule</button>
+          <p id="policy-export-status" class="muted" role="status"></p>
+        </div>
+      </div>
+      <template id="policy-rule-template">
+        <fieldset class="rule-editor">
+          <legend>Rule</legend>
+          <label>Category <select class="rule-category"></select></label>
+          <label>Match type <select class="rule-match"><option value="literal">Literal</option><option value="regex">Regex</option></select></label>
+          <label>Action <select class="rule-action"><option value="block">Block</option><option value="warn">Warn</option><option value="sanitize">Sanitize</option></select></label>
+          <label class="rule-pattern-field">Pattern <input class="rule-pattern" maxlength="512" placeholder="Enter text or a regex" spellcheck="false"></label>
+          <label class="rule-replacement-field" hidden>Replacement <input class="rule-replacement" value="[REDACTED]" maxlength="512" spellcheck="false"></label>
+          <button class="text-button remove-rule" type="button">Remove</button>
+        </fieldset>
+      </template>
+    </section>
+    <div class="workspace">
+      <section class="panel input-panel" aria-labelledby="input-heading">
+        <div class="panel-header">
+          <div>
+            <h2 id="input-heading">Prompt input</h2>
+            <p>Use plain text or inspect a conversation.</p>
+          </div>
+          <div class="segmented" role="group" aria-label="Input mode">
+            <button id="mode-text" type="button" aria-pressed="true">Text</button>
+            <button id="mode-chat" type="button" aria-pressed="false">Chat</button>
+          </div>
+        </div>
+        <div class="editor-toolbar">
+          <span class="field-label" id="editor-label">Input text</span>
+          <div class="editor-actions">
+            <button class="text-button" id="sample" type="button">Load sample</button>
+            <button class="text-button" id="clear" type="button">Clear</button>
+          </div>
+        </div>
+        <label class="corpus-picker" id="corpus-picker" for="corpus" hidden>Corpus example
+          <select id="corpus"><option value="">Choose a prompt</option></select>
+        </label>
+        <div class="editors" id="editors"></div>
+        <button id="add-message" class="secondary add-message" type="button" hidden><span aria-hidden="true">+</span> Add message</button>
+        <p class="input-hint" id="chat-hint" hidden>Messages are checked individually. Counts exclude chat templates.</p>
+        <div class="panel-footer editor-footer">
+          <span class="muted" id="input-bytes">0 bytes</span>
+          <button class="primary" id="analyze" type="button" disabled>Run analysis <kbd id="shortcut">Ctrl ↵</kbd></button>
+        </div>
+      </section>
+      <section class="panel result-panel" aria-labelledby="result-heading">
+        <div class="panel-header result-header">
+          <div>
+            <h2 id="result-heading">Analysis</h2>
+            <p>Token boundaries and policy findings.</p>
+          </div>
+          <button id="copy" class="secondary compact" type="button" disabled>Copy IDs</button>
+        </div>
+        <div class="metrics">
+          <div class="metric"><span class="metric-label">Tokens</span><strong id="total-tokens">—</strong></div>
+          <div class="metric"><span class="metric-label">Input bytes</span><strong id="total-bytes">—</strong></div>
+          <div class="metric"><span class="metric-label">Verdict</span><strong class="verdict" id="verdict">—</strong></div>
+        </div>
+        <div class="result-body">
+          <div class="result-toolbar">
+            <div class="segmented" role="group" aria-label="Token display">
+              <button id="view-highlights" type="button" aria-pressed="true">Highlights</button>
+              <button id="view-table" type="button" aria-pressed="false">Token table</button>
+            </div>
+            <label class="whitespace" id="whitespace-control"><input id="whitespace" type="checkbox"> Show whitespace</label>
+          </div>
+          <label for="message-select" class="message-picker" id="message-picker" hidden>Message <select id="message-select"></select></label>
+          <div id="highlights" class="highlights"><span class="muted">Enter text to see its token boundaries.</span></div>
+          <section id="linked-tokens" class="linked-tokens" aria-labelledby="token-ids-heading" hidden>
+            <h3 id="token-ids-heading">Token IDs</h3>
+            <div id="token-ids" class="token-ids" aria-label="Linked token IDs" role="group"></div>
+            <p id="token-selection" class="token-selection">Select an ID to highlight its text.</p>
+          </section>
+          <div class="token-table" id="token-table" hidden></div>
+          <p class="token-note" id="token-note" hidden></p>
+          <section class="findings" aria-labelledby="findings-heading">
+            <h3 id="findings-heading">Policy findings</h3>
+            <div id="findings" class="muted">Run an analysis to see the policy decision.</div>
+            <details id="sanitized" hidden>
+              <summary>Sanitized text</summary>
+              <pre id="sanitized-text"></pre>
+            </details>
+          </section>
+        </div>
+      </section>
+    </div>
+    <footer class="page-footer"><span>Analysis runs on your local TokenPolicy process.</span><span id="announcements" role="status"></span></footer>
+  </main>
+</body>
+</html>

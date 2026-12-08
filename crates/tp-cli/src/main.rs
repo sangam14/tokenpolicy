@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::io::{Read, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -15,6 +16,8 @@ use tp_telemetry::TelemetrySink;
 use tp_tokenizer::{sha256_hex, ModelManifest, Tokenizer, TueTokenAdapter};
 use tp_unicode::run_guards;
 use tuetoken_core::TueTokenizer;
+
+mod playground;
 
 #[derive(Parser)]
 #[command(
@@ -114,6 +117,18 @@ enum Commands {
         /// Optional output file path (prints to stdout if omitted)
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Start the local browser playground.
+    Playground {
+        /// A named local tokenizer file or snapshot directory (repeat to add models)
+        #[arg(long, required = true, value_name = "NAME=PATH")]
+        model: Vec<String>,
+        /// Optional JSONL file of labeled prompts for the example picker
+        #[arg(long)]
+        corpus: Option<PathBuf>,
+        /// Loopback address for the playground
+        #[arg(long, default_value = "127.0.0.1:8081")]
+        listen: SocketAddr,
     },
     /// Start an HTTP gateway server enforcing TokenPolicy.
     Serve {
@@ -220,6 +235,26 @@ fn load_adapter(path: &Path, manifest: Option<&Path>) -> Result<TueTokenAdapter,
     Ok(adapter)
 }
 
+fn inspect_tokens(adapter: &TueTokenAdapter, text: &str) -> Result<Vec<InspectToken>, String> {
+    let (ids, offsets) = adapter
+        .encode_with_offsets(text, false)
+        .map_err(|error| format!("encode error: {error}"))?;
+
+    Ok(ids
+        .into_iter()
+        .zip(offsets)
+        .map(|(id, (start, end))| InspectToken {
+            id,
+            text: adapter
+                .id_to_token(id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("<id:{id}>")),
+            start,
+            end,
+        })
+        .collect())
+}
+
 fn load_capability(path: Option<&PathBuf>) -> Result<CapabilityPolicy, String> {
     let Some(p) = path else {
         return Ok(CapabilityPolicy::default());
@@ -320,23 +355,7 @@ fn run() -> Result<u8, String> {
         } => {
             let adapter = load_adapter(&tokenizer, manifest.as_deref())?;
             let text = read_input(input, file)?;
-            let (ids, offsets) = adapter
-                .encode_with_offsets(&text, false)
-                .map_err(|e| format!("encode error: {e}"))?;
-
-            let tokens: Vec<InspectToken> = ids
-                .iter()
-                .zip(offsets.iter())
-                .map(|(&id, &(start, end))| InspectToken {
-                    id,
-                    text: adapter
-                        .id_to_token(id)
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| format!("<id:{id}>")),
-                    start,
-                    end,
-                })
-                .collect();
+            let tokens = inspect_tokens(&adapter, &text)?;
 
             let diag_cfg = GuardConfig {
                 zero_width: Action::Warn,
@@ -489,6 +508,16 @@ fn run() -> Result<u8, String> {
             } else {
                 println!("{json}");
             }
+            Ok(0)
+        }
+        Commands::Playground {
+            model,
+            corpus,
+            listen,
+        } => {
+            let runtime = tokio::runtime::Runtime::new()
+                .map_err(|error| format!("tokio runtime error: {error}"))?;
+            runtime.block_on(playground::serve(model, corpus.as_deref(), listen))?;
             Ok(0)
         }
         Commands::Serve {

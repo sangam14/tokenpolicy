@@ -77,7 +77,7 @@ for the launch options and how to pair them with TokenPolicy's Rust policy gate.
 
 Additional workspace directories:
 - `policies/{structural,injection,unicode,exfiltration,capability}/` — curated YAML policy packs
-- `datasets/{benign,adversarial,multilingual}/` — offline JSONL evaluation samples
+- [`datasets/`](datasets/README.md) — offline JSONL fixtures and a Prompt Injection v3 benign sample
 - `models/manifests/` — tokenizer model manifest metadata
 - `verification/{kani,verus,lean}/` — Kani proof harness, Verus specification, and a Lean 4 Stage 3 model
 - `fuzz/`, `benches/`, `examples/` — `cargo-fuzz` targets, benchmark placeholder, and CLI usage example
@@ -138,6 +138,30 @@ These proofs establish properties of the Lean reference model, not the Rust
 implementation itself. Keep the model aligned with the Rust code; workspace
 tests and the existing Kani harness exercise Rust code, while the Verus file
 remains a separate specification.
+
+### Playground
+
+![TokenPolicy Playground showing a categorized redaction rule, highlighted token IDs, and the sanitized result](docs/assets/playground.jpg)
+
+Run the browser playground with the bundled demo tokenizer.
+
+```bash
+cargo run --locked -p tp-cli -- playground \
+  --model 'Mini BPE=crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json' \
+  --corpus datasets/benign/prompt-injection-v3.jsonl
+```
+
+Open [the local playground](http://127.0.0.1:8081). Enter text or multiple
+messages to see byte spans, token IDs, policy findings, and sanitization.
+Select a token ID to highlight the corresponding text. IDs that form one
+visible character share a highlight and keep their individual byte spans in
+the token table. **Build policy** adds category labels to custom rules and
+exports a CLI-compatible JSON policy. Each message is checked separately and
+counts exclude model chat templates.
+Add a real model by repeating `--model` with a name and a local
+`tokenizer.json` file or [snapshot directory](docs/TOKENIZER_INTEGRATIONS.md#cli-workflows-with-a-real-model).
+The playground binds to loopback and loads tokenizer assets without model
+weights or inference runtimes.
 
 ### CLI Usage (`tokenpolicy`)
 
