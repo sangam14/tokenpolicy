@@ -1,4 +1,5 @@
 /target
 .superpowers/
+docs/superpowers/
 **/*.rs.bk
 .DS_Store
