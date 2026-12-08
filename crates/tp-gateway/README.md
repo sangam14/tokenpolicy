@@ -18,3 +18,8 @@ always evaluated at `User` trust.
 
 See [architecture](../../docs/ARCHITECTURE.md) and the
 [threat model](../../docs/THREAT_MODEL.md).
+
+The HTTP router runs prompt evaluation and tool authorization on a bounded
+blocking pool with up to eight concurrent operations, sized to the available
+CPU parallelism. An overloaded policy endpoint returns HTTP `503` without joining
+a queue. Health and metrics requests do not use policy worker slots.

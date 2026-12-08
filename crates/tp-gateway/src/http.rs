@@ -1,16 +1,17 @@
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 #[cfg(feature = "pq-tls")]
 use std::io::{Error, ErrorKind};
 #[cfg(feature = "pq-tls")]
 use std::path::Path;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 use tp_capability::{CapabilityDecision, ToolCall};
 use tp_provenance::TrustLevel;
 use tp_tokenizer::Tokenizer;
@@ -18,6 +19,12 @@ use tp_tokenizer::Tokenizer;
 use crate::{Gateway, GatewayError, GatewayRequest};
 
 pub const DEFAULT_MAX_REQUEST_BYTES: usize = 1_048_576;
+const MAX_POLICY_WORKERS: usize = 8;
+
+struct HttpState<T: Tokenizer> {
+    gateway: Arc<Gateway<T>>,
+    policy_slots: Arc<Semaphore>,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct HttpConfig {
@@ -50,12 +57,18 @@ pub fn router_with_config<T: Tokenizer + 'static>(
     gateway: Arc<Gateway<T>>,
     config: HttpConfig,
 ) -> Router {
+    let worker_count = std::thread::available_parallelism()
+        .map_or(1, |parallelism| parallelism.get().min(MAX_POLICY_WORKERS));
+    let state = Arc::new(HttpState {
+        gateway,
+        policy_slots: Arc::new(Semaphore::new(worker_count)),
+    });
     Router::new()
         .route("/health", get(health))
         .route("/v1/evaluate", post(evaluate::<T>))
         .route("/v1/tools/authorize", post(authorize_tool::<T>))
         .route("/v1/metrics", get(metrics::<T>))
-        .with_state(gateway)
+        .with_state(state)
         .layer(DefaultBodyLimit::max(config.max_request_bytes))
 }
 
@@ -263,62 +276,123 @@ mod pq_tls_tests {
     }
 }
 
-async fn evaluate<T: Tokenizer + 'static>(
-    State(gw): State<Arc<Gateway<T>>>,
-    Json(req): Json<GatewayRequest>,
-) -> impl IntoResponse {
-    match gw.handle_prompt(&req) {
-        Ok(resp) => {
-            let status = if resp.allowed {
-                StatusCode::OK
-            } else {
-                StatusCode::FORBIDDEN
-            };
-            (status, Json(resp)).into_response()
-        }
-        Err(GatewayError::InvalidRequestId) => (
-            StatusCode::BAD_REQUEST,
-            Json(ErrorBody {
-                error: "invalid request_id".into(),
-            }),
-        )
-            .into_response(),
-        Err(err) => {
-            eprintln!("gateway evaluation failed: {err}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorBody {
-                    error: "gateway evaluation failed".into(),
-                }),
-            )
-                .into_response()
+fn error_response(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        Json(ErrorBody {
+            error: message.into(),
+        }),
+    )
+        .into_response()
+}
+
+async fn run_policy(
+    slots: &Arc<Semaphore>,
+    operation: impl FnOnce() -> Response + Send + 'static,
+) -> Response {
+    let Ok(permit) = Arc::clone(slots).try_acquire_owned() else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "gateway is busy");
+    };
+
+    // A disconnected client drops its handler, but its blocking work can
+    // continue. Keep the permit in the worker until that work has finished.
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        operation()
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            eprintln!("gateway worker failed: {error}");
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "gateway worker failed")
         }
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ToolAuthorizationRequest {
-    tool: String,
-    arguments_json: String,
+async fn evaluate<T: Tokenizer + 'static>(
+    State(state): State<Arc<HttpState<T>>>,
+    Json(req): Json<GatewayRequest>,
+) -> Response {
+    let gateway = Arc::clone(&state.gateway);
+    run_policy(&state.policy_slots, move || {
+        match gateway.handle_prompt(&req) {
+            Ok(resp) => {
+                let status = if resp.allowed {
+                    StatusCode::OK
+                } else {
+                    StatusCode::FORBIDDEN
+                };
+                (status, Json(resp)).into_response()
+            }
+            Err(GatewayError::InvalidRequestId) => {
+                error_response(StatusCode::BAD_REQUEST, "invalid request_id")
+            }
+            Err(error) => {
+                eprintln!("gateway evaluation failed: {error}");
+                error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "gateway evaluation failed",
+                )
+            }
+        }
+    })
+    .await
 }
 
 async fn authorize_tool<T: Tokenizer + 'static>(
-    State(gw): State<Arc<Gateway<T>>>,
-    Json(req): Json<ToolAuthorizationRequest>,
-) -> impl IntoResponse {
-    let call = ToolCall {
-        tool: req.tool,
-        arguments_json: req.arguments_json,
-    };
-    let decision = gw.authorize_tool(&call, TrustLevel::User);
-    let status = match decision {
-        CapabilityDecision::Allow => StatusCode::OK,
-        CapabilityDecision::Deny { .. } => StatusCode::FORBIDDEN,
-    };
-    (status, Json(decision))
+    State(state): State<Arc<HttpState<T>>>,
+    Json(call): Json<ToolCall>,
+) -> Response {
+    let gateway = Arc::clone(&state.gateway);
+    run_policy(&state.policy_slots, move || {
+        let decision = gateway.authorize_tool(&call, TrustLevel::User);
+        let status = match decision {
+            CapabilityDecision::Allow => StatusCode::OK,
+            CapabilityDecision::Deny { .. } => StatusCode::FORBIDDEN,
+        };
+        (status, Json(decision)).into_response()
+    })
+    .await
 }
 
-async fn metrics<T: Tokenizer + 'static>(State(gw): State<Arc<Gateway<T>>>) -> impl IntoResponse {
-    Json(gw.telemetry().snapshot())
+async fn metrics<T: Tokenizer + 'static>(
+    State(state): State<Arc<HttpState<T>>>,
+) -> impl IntoResponse {
+    Json(state.gateway.telemetry().snapshot())
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn cancelled_requests_keep_their_worker_slot_until_work_finishes() {
+        let slots = Arc::new(Semaphore::new(1));
+        let worker_slots = Arc::clone(&slots);
+        let (started, worker_started) = oneshot::channel();
+        let (release_worker, released) = mpsc::channel();
+        let request = tokio::spawn(async move {
+            run_policy(&worker_slots, move || {
+                started.send(()).unwrap();
+                let _ = released.recv();
+                StatusCode::OK.into_response()
+            })
+            .await
+        });
+
+        worker_started.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+
+        let overloaded = run_policy(&slots, || StatusCode::OK.into_response()).await;
+        assert_eq!(overloaded.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        release_worker.send(()).unwrap();
+        drop(slots.acquire().await.unwrap());
+        let recovered = run_policy(&slots, || StatusCode::OK.into_response()).await;
+        assert_eq!(recovered.status(), StatusCode::OK);
+    }
 }

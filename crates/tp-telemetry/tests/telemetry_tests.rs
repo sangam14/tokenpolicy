@@ -65,3 +65,52 @@ fn zero_capacity_disables_history_but_keeps_metrics() {
     assert_eq!(sink.snapshot().block_count, 1);
     assert_eq!(sink.snapshot().total_tokens, 4);
 }
+
+#[test]
+fn metrics_snapshots_stay_consistent_during_concurrent_updates() {
+    let sink = TelemetrySink::with_capacity(0);
+    let verdicts = [
+        TelemetryVerdict::Allow,
+        TelemetryVerdict::Warn,
+        TelemetryVerdict::Sanitize,
+        TelemetryVerdict::Block,
+    ];
+    let start = std::sync::Barrier::new(verdicts.len() + 1);
+    let events_per_writer = 1_000;
+    std::thread::scope(|scope| {
+        for verdict in verdicts {
+            let sink = &sink;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for _ in 0..events_per_writer {
+                    sink.record(AuditEvent {
+                        request_id: String::new(),
+                        verdict,
+                        token_count: 2,
+                        detector_score: 0.0,
+                        findings_count: 0,
+                    });
+                }
+            });
+        }
+        start.wait();
+        for _ in 0..events_per_writer {
+            let snapshot = sink.snapshot();
+            assert_eq!(
+                snapshot.total_requests,
+                snapshot.allow_count
+                    + snapshot.warn_count
+                    + snapshot.sanitize_count
+                    + snapshot.block_count
+            );
+            assert_eq!(snapshot.total_tokens, snapshot.total_requests * 2);
+        }
+    });
+
+    let snapshot = sink.snapshot();
+    assert_eq!(
+        snapshot.total_requests,
+        events_per_writer * verdicts.len() as u64
+    );
+}

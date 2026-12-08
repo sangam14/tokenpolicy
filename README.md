@@ -47,6 +47,13 @@ execution is not sandboxed, and the HTTP service does not provide application
 authentication. See the [threat model](docs/THREAT_MODEL.md) and keep the
 service behind an authenticated ingress.
 
+## vLLM and Transformers
+
+Install upstream `tuetoken` in your inference environment to use its tokenizer
+with stock vLLM or Hugging Face Transformers. See the
+[vLLM and Transformers setup](docs/TOKENIZER_INTEGRATIONS.md#vllm-and-transformers-with-tuetoken)
+for the launch options and how to pair them with TokenPolicy's Rust policy gate.
+
 ## 16-Crate Workspace
 
 | Crate | Responsibility |
@@ -64,7 +71,7 @@ service behind an authenticated ingress.
 | `tp-capability` | `CapabilityGuard` enforcing tool allowlists, minimum `TrustLevel`, and denied argument regexes |
 | `tp-inference` | Pure-Rust text feature extraction (`TextFeatures`) and `LinearScorer` |
 | `tp-detector` | Multi-signal injection, exfiltration, and obfuscation risk scoring (`Detector`) |
-| `tp-telemetry` | Thread-safe `TelemetrySink` with atomic counters and bounded recent `AuditEvent` history |
+| `tp-telemetry` | Thread-safe `TelemetrySink` with consistent counters and bounded recent `AuditEvent` history |
 | `tp-gateway` | End-to-end `Gateway` combining `PolicyEngine`, `Detector`, `TemplateBuilder`, `CapabilityGuard`, and `TelemetrySink` |
 | `tp-cli` | `tokenpolicy` CLI (`check`, `inspect`, `compile`, `--ir`, `--json`) |
 
@@ -133,6 +140,10 @@ tests and the existing Kani harness exercise Rust code, while the Verus file
 remains a separate specification.
 
 ### CLI Usage (`tokenpolicy`)
+
+For a real model, follow the [Qwen3-8B CLI walkthrough](docs/TOKENIZER_INTEGRATIONS.md#cli-workflows-with-a-real-model)
+to pin a model snapshot, create a manifest, check a token budget, and round-trip
+token IDs. The examples below use the bundled tokenizer fixture.
 
 ```bash
 # Check input against a policy, verifying the tokenizer against a model manifest

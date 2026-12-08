@@ -1,8 +1,7 @@
-//! `tp-telemetry` — Structured audit events and atomic verdict counters.
+//! `tp-telemetry` — Structured audit events and consistent verdict counters.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const DEFAULT_EVENT_CAPACITY: usize = 1_024;
@@ -25,7 +24,7 @@ pub struct AuditEvent {
     pub findings_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetrySnapshot {
     pub total_requests: u64,
     pub allow_count: u64,
@@ -35,15 +34,14 @@ pub struct TelemetrySnapshot {
     pub total_tokens: u64,
 }
 
+struct TelemetryState {
+    counters: TelemetrySnapshot,
+    events: VecDeque<AuditEvent>,
+}
+
 pub struct TelemetrySink {
-    total_requests: AtomicU64,
-    allow_count: AtomicU64,
-    warn_count: AtomicU64,
-    sanitize_count: AtomicU64,
-    block_count: AtomicU64,
-    total_tokens: AtomicU64,
     event_capacity: usize,
-    events: Mutex<VecDeque<AuditEvent>>,
+    state: Mutex<TelemetryState>,
 }
 
 impl TelemetrySink {
@@ -55,65 +53,48 @@ impl TelemetrySink {
     /// A capacity of zero disables event retention while preserving counters.
     pub fn with_capacity(event_capacity: usize) -> Self {
         Self {
-            total_requests: AtomicU64::new(0),
-            allow_count: AtomicU64::new(0),
-            warn_count: AtomicU64::new(0),
-            sanitize_count: AtomicU64::new(0),
-            block_count: AtomicU64::new(0),
-            total_tokens: AtomicU64::new(0),
             event_capacity,
-            events: Mutex::new(VecDeque::with_capacity(event_capacity)),
+            state: Mutex::new(TelemetryState {
+                counters: TelemetrySnapshot::default(),
+                events: VecDeque::with_capacity(event_capacity),
+            }),
         }
     }
 
     pub fn record(&self, event: AuditEvent) {
-        self.total_requests.fetch_add(1, Ordering::Relaxed);
-        self.total_tokens
-            .fetch_add(event.token_count as u64, Ordering::Relaxed);
-        match event.verdict {
-            TelemetryVerdict::Allow => {
-                self.allow_count.fetch_add(1, Ordering::Relaxed);
-            }
-            TelemetryVerdict::Warn => {
-                self.warn_count.fetch_add(1, Ordering::Relaxed);
-            }
-            TelemetryVerdict::Sanitize => {
-                self.sanitize_count.fetch_add(1, Ordering::Relaxed);
-            }
-            TelemetryVerdict::Block => {
-                self.block_count.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        let mut state = self.lock_state();
+        let counters = &mut state.counters;
+        counters.total_requests = counters.total_requests.wrapping_add(1);
+        counters.total_tokens = counters.total_tokens.wrapping_add(event.token_count as u64);
+
+        let verdict_count = match event.verdict {
+            TelemetryVerdict::Allow => &mut counters.allow_count,
+            TelemetryVerdict::Warn => &mut counters.warn_count,
+            TelemetryVerdict::Sanitize => &mut counters.sanitize_count,
+            TelemetryVerdict::Block => &mut counters.block_count,
+        };
+        *verdict_count = verdict_count.wrapping_add(1);
+
         if self.event_capacity > 0 {
-            let mut events = self
-                .events
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if events.len() == self.event_capacity {
-                events.pop_front();
+            if state.events.len() == self.event_capacity {
+                state.events.pop_front();
             }
-            events.push_back(event);
+            state.events.push_back(event);
         }
     }
 
     pub fn snapshot(&self) -> TelemetrySnapshot {
-        TelemetrySnapshot {
-            total_requests: self.total_requests.load(Ordering::Relaxed),
-            allow_count: self.allow_count.load(Ordering::Relaxed),
-            warn_count: self.warn_count.load(Ordering::Relaxed),
-            sanitize_count: self.sanitize_count.load(Ordering::Relaxed),
-            block_count: self.block_count.load(Ordering::Relaxed),
-            total_tokens: self.total_tokens.load(Ordering::Relaxed),
-        }
+        self.lock_state().counters.clone()
     }
 
     pub fn recent_events(&self) -> Vec<AuditEvent> {
-        self.events
+        self.lock_state().events.iter().cloned().collect()
+    }
+
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, TelemetryState> {
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .cloned()
-            .collect()
     }
 }
 

@@ -223,3 +223,95 @@ fn check_with_manifest_verifies_tokenizer_integrity() {
         .unwrap();
     assert_eq!(bad.status.code(), Some(2));
 }
+
+#[test]
+fn snapshot_manifest_round_trips_and_rejects_changed_tokenizer_bytes() {
+    let snapshot = std::env::temp_dir().join(format!("tokenpolicy-model-{}", std::process::id()));
+    std::fs::create_dir(&snapshot).unwrap();
+    let tokenizer_path = snapshot.join("tokenizer.json");
+    let manifest_path = snapshot.join("manifest.json");
+    std::fs::copy(TOKENIZER, &tokenizer_path).unwrap();
+
+    let manifest_command = || {
+        let mut command = Command::new(BIN);
+        command
+            .args(["manifest", "--tokenizer"])
+            .arg(&snapshot)
+            .args(["--name", "example-model@revision", "--out"])
+            .arg(&manifest_path);
+        command.output().unwrap()
+    };
+    let generated = manifest_command();
+    assert_eq!(generated.status.code(), Some(0), "{:?}", generated.stderr);
+    let bytes = std::fs::read(&manifest_path).unwrap();
+    let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(manifest["name"], "example-model@revision");
+    assert_eq!(manifest["vocab_size"], 261);
+    assert_eq!(manifest["special_tokens"][0], "<|endoftext|>");
+    assert_eq!(manifest["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(manifest_command().status.code(), Some(2));
+    assert_eq!(std::fs::read(&manifest_path).unwrap(), bytes);
+
+    let inspect = || {
+        Command::new(BIN)
+            .args(["inspect", "--tokenizer"])
+            .arg(&snapshot)
+            .arg("--manifest")
+            .arg(&manifest_path)
+            .args(["--input", "hello", "--json"])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(inspect().status.code(), Some(0));
+
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&tokenizer_path)
+        .unwrap()
+        .write_all(b"\n")
+        .unwrap();
+    let changed = inspect();
+    assert_eq!(changed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("sha256 mismatch"));
+    std::fs::remove_dir_all(snapshot).unwrap();
+}
+
+#[test]
+fn decode_accepts_positional_ids_and_stdin_json() {
+    let decoded = Command::new(BIN)
+        .args(["decode", "--tokenizer", TOKENIZER, "259", "260"])
+        .output()
+        .unwrap();
+    assert_eq!(decoded.status.code(), Some(0));
+    assert_eq!(decoded.stdout, b"hello<|endoftext|>");
+
+    let mut decoder = Command::new(BIN)
+        .args([
+            "decode",
+            "--tokenizer",
+            TOKENIZER,
+            "--manifest",
+            MANIFEST,
+            "--skip-special-tokens",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    decoder
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"[259,260]")
+        .unwrap();
+    let decoded = decoder.wait_with_output().unwrap();
+    assert_eq!(decoded.status.code(), Some(0));
+    assert_eq!(decoded.stdout, b"hello");
+
+    let invalid = Command::new(BIN)
+        .args(["decode", "--tokenizer", TOKENIZER, "99999999"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid token id"));
+}

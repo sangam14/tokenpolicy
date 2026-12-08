@@ -6,6 +6,178 @@ for the exact tokenizer model used downstream. Implementations should verify
 that returned offset ranges are ordered, within the input, and on UTF-8
 boundaries before relying on them for provenance.
 
+## vLLM and Transformers with tuetoken
+
+The upstream Python package supplies the inference-side plugin and patch.
+Install it in the environment where your inference process runs. TokenPolicy
+uses its Rust tokenizer to evaluate policy in a separate step. See the
+[upstream tuetoken integration](https://github.com/tuetoken-org/tuetoken#vllm--transformers-zero-code-change-integration).
+
+### vLLM
+
+Stock vLLM discovers the `tuetoken` entry point in `vllm.general_plugins` at
+startup. Install the package, then use either the named tokenizer mode or the
+environment variable for the process-wide Hugging Face tokenizer patch.
+
+```bash
+python -m pip install 'tuetoken>=0.1.12'
+
+# Select the plugin for this server.
+vllm serve Qwen/Qwen3-8B --tokenizer-mode tuetoken
+
+# Alternatively, patch Hugging Face tokenizer calls throughout the server process.
+VLLM_USE_TUETOKEN=1 vllm serve Qwen/Qwen3-8B
+```
+
+If your server filters plugins with `VLLM_PLUGINS`, include `tuetoken` in the
+list. See the [vLLM plugin documentation](https://docs.vllm.ai/en/latest/design/plugin_system/).
+
+### Hugging Face Transformers
+
+Install `tuetoken` with its optional tokenizer dependencies. Call
+`patch_transformers()` once during startup before loading a tokenizer.
+Existing `AutoTokenizer` calls then use tuetoken for supported models.
+
+```bash
+python -m pip install 'tuetoken[auto]>=0.1.12' transformers
+```
+
+```python
+from tuetoken import patch_transformers
+
+patch_transformers()
+
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3-8B")
+token_ids = tokenizer.encode("Hello from TokenPolicy")
+```
+
+### Drop-in `AutoTokenizer`
+
+For a direct import, install `tuetoken[auto]` and use
+`tuetoken.AutoTokenizer`. Its Hugging Face-compatible API includes encoding,
+decoding, padded and truncated batches, and chat templates. For compatible
+models, compare it with `transformers.AutoTokenizer` using the same tokenizer
+files, model revision, and options. See the
+[upstream AutoTokenizer documentation](https://github.com/tuetoken-org/tuetoken#drop-in-autotokenizer).
+
+```python
+from tuetoken import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3-8B")
+
+text = "Hello from TokenPolicy"
+token_ids = tokenizer.encode(text)
+decoded = tokenizer.decode(token_ids, skip_special_tokens=True)
+
+batch = tokenizer(
+    [text, "こんにちは"],
+    padding=True,
+    truncation=True,
+    max_length=128,
+    return_tensors="np",
+)
+
+chat = tokenizer.apply_chat_template(
+    [{"role": "user", "content": text}],
+    tokenize=True,
+    add_generation_prompt=True,
+    return_dict=True,
+)
+```
+
+### Use with the TokenPolicy gateway
+
+Use the same model revision and tokenizer assets in TokenPolicy and the
+inference service. Verify the tokenizer manifest and compare token IDs for
+representative prompts, including special tokens and multilingual text. Have the
+application enforce the decision from `POST /v1/evaluate` before calling the
+inference backend. If it forwards `rendered_prompt`, use an endpoint that accepts
+an already formatted prompt so the chat template is applied once.
+
+## CLI workflows with a real model
+
+The CLI accepts a `tokenizer.json` file or a local snapshot directory containing
+that file. This walkthrough uses Qwen3-8B at a pinned revision and downloads
+only its tokenizer. The CLI evaluates and inspects text without loading model
+weights. Install the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli)
+to run the download. See the [Qwen3-8B snapshot](https://huggingface.co/Qwen/Qwen3-8B/tree/b968826d9c46dd6066d109eabc6255188de91218).
+
+### Pin the tokenizer before deployment
+
+```bash
+model_id="Qwen/Qwen3-8B"
+model_revision="b968826d9c46dd6066d109eabc6255188de91218"
+model_dir="$(mktemp -d)"
+manifest="$model_dir/tokenpolicy-manifest.json"
+
+hf download "$model_id" tokenizer.json \
+  --revision "$model_revision" --local-dir "$model_dir"
+
+cargo run --locked -p tp-cli -- manifest \
+  --tokenizer "$model_dir" --name "$model_id@$model_revision" --out "$manifest"
+```
+
+The manifest records the digest of `tokenizer.json`, the vocabulary size, and
+the tokenizer's special tokens. Generate it from a trusted snapshot and
+distribute the reviewed manifest with your policy. `--out` refuses to replace
+an existing file, so a model update can produce a separate manifest for review.
+
+### Check the token budget of a multilingual support prompt
+
+```bash
+printf '%s' '注文番号を確認してください。' > "$model_dir/support-prompt.txt"
+
+cargo run --locked -p tp-cli -- check \
+  --tokenizer "$model_dir" --manifest "$manifest" \
+  --policy policies/structural/default.yaml \
+  --file "$model_dir/support-prompt.txt" --json
+```
+
+The bundled structural policy applies a 4,096-token budget and blocks
+restricted special tokens. This example returns `allow` with a `token_count` of
+8 for the evaluated text. For model context budgeting, also account
+for the system prompt, chat template, conversation history, and output
+allowance in the inference application. The CLI exits `1` for a blocked prompt
+and `2` for an input, configuration, or tokenizer error.
+
+### Inspect and round-trip token IDs
+
+Inspect the model's token IDs, vocabulary pieces, and UTF-8 byte spans.
+Then decode the IDs with the same tokenizer. The following IDs correspond to
+`Hello from TokenPolicy` for the pinned Qwen3-8B revision.
+
+```bash
+cargo run --locked -p tp-cli -- inspect \
+  --tokenizer "$model_dir" --manifest "$manifest" \
+  --input 'Hello from TokenPolicy' --ir --json
+
+printf '%s\n' '[9707,504,9660,13825]' | cargo run --locked -p tp-cli -- decode \
+  --tokenizer "$model_dir" --manifest "$manifest"
+```
+
+`decode` also accepts space-separated token IDs as positional arguments and
+has a `--skip-special-tokens` option. It writes the decoded text without adding
+a trailing newline. Inspect surfaces are vocabulary pieces and can differ
+from the decoded text. Several tokens can share a byte span when a Unicode
+character is split into multiple tokens.
+
+### Compile a policy for the model's special tokens
+
+Use the same snapshot and manifest to include the model's restricted special
+tokens in the policy program.
+
+```bash
+cargo run --locked -p tp-cli -- compile \
+  --tokenizer "$model_dir" --manifest "$manifest" \
+  --policy policies/structural/default.yaml \
+  --out "$model_dir/structural-policy.json"
+```
+
+For an HTTPS gateway that uses this tokenizer, pass the snapshot and manifest
+to `serve` and follow the [gateway setup](../README.md#cli-usage-tokenpolicy).
+
 ## Hugging Face `tokenizers`
 
 The [`tokenizers`](https://crates.io/crates/tokenizers) crate can load a

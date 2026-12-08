@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use serde::Serialize;
-use std::io::Read;
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use tp_policy::engine::{Finding, PolicyEngine};
 use tp_policy::policy::{Action, GuardConfig, PolicyConfig, Verdict};
 use tp_provenance::build_security_token_stream;
 use tp_telemetry::TelemetrySink;
-use tp_tokenizer::{ModelManifest, Tokenizer, TueTokenAdapter};
+use tp_tokenizer::{sha256_hex, ModelManifest, Tokenizer, TueTokenAdapter};
 use tp_unicode::run_guards;
 use tuetoken_core::TueTokenizer;
 
@@ -30,7 +30,7 @@ struct Cli {
 enum Commands {
     /// Evaluate text against a policy and tokenizer.
     Check {
-        /// Path to HuggingFace tokenizer.json
+        /// Hugging Face tokenizer.json file or model snapshot directory
         #[arg(long)]
         tokenizer: PathBuf,
         /// Optional model manifest JSON to verify tokenizer integrity
@@ -54,7 +54,7 @@ enum Commands {
     },
     /// Inspect tokenization and Unicode guard diagnostics for text.
     Inspect {
-        /// Path to HuggingFace tokenizer.json
+        /// Hugging Face tokenizer.json file or model snapshot directory
         #[arg(long)]
         tokenizer: PathBuf,
         /// Optional model manifest JSON to verify tokenizer integrity
@@ -73,16 +73,43 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Create an integrity manifest from a local tokenizer.
+    Manifest {
+        /// Hugging Face tokenizer.json file or model snapshot directory
+        #[arg(long)]
+        tokenizer: PathBuf,
+        /// Model name, optionally including its revision
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        name: String,
+        /// Write to a new file instead of stdout
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Decode token IDs with a local tokenizer and write the text to stdout.
+    Decode {
+        /// Hugging Face tokenizer.json file or model snapshot directory
+        #[arg(long)]
+        tokenizer: PathBuf,
+        /// Optional model manifest JSON to verify tokenizer integrity
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Omit special tokens from the decoded text
+        #[arg(long)]
+        skip_special_tokens: bool,
+        /// Token IDs (reads a JSON array on stdin when omitted)
+        #[arg(value_name = "TOKEN_ID")]
+        ids: Vec<u32>,
+    },
     /// Compile a policy config into a validated tp-ir PolicyProgram JSON.
     Compile {
         /// Path to policy config (.json, .yaml/.yml, .toml)
         #[arg(long)]
         policy: PathBuf,
-        /// Optional HuggingFace tokenizer.json to extract special tokens
+        /// Tokenizer JSON file or model directory from which to extract special tokens
         #[arg(long)]
         tokenizer: Option<PathBuf>,
         /// Optional model manifest JSON to verify tokenizer integrity
-        #[arg(long)]
+        #[arg(long, requires = "tokenizer")]
         manifest: Option<PathBuf>,
         /// Optional output file path (prints to stdout if omitted)
         #[arg(long)]
@@ -90,7 +117,7 @@ enum Commands {
     },
     /// Start an HTTP gateway server enforcing TokenPolicy.
     Serve {
-        /// Path to HuggingFace tokenizer.json
+        /// Hugging Face tokenizer.json file or model snapshot directory
         #[arg(long)]
         tokenizer: PathBuf,
         /// Required model manifest JSON used to verify tokenizer integrity
@@ -164,22 +191,31 @@ fn read_input(input: Option<String>, file: Option<PathBuf>) -> Result<String, St
     Ok(buf)
 }
 
-fn load_adapter(path: &PathBuf, manifest: Option<&PathBuf>) -> Result<TueTokenAdapter, String> {
-    let raw_bytes =
-        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+fn load_tokenizer(path: &Path) -> Result<(TueTokenAdapter, Vec<u8>), String> {
+    let tokenizer_path = if path.is_dir() {
+        path.join("tokenizer.json")
+    } else {
+        path.to_path_buf()
+    };
+    let raw_bytes = std::fs::read(&tokenizer_path)
+        .map_err(|e| format!("failed to read tokenizer {}: {e}", tokenizer_path.display()))?;
     let core = TueTokenizer::from_json_bytes(&raw_bytes)
-        .map_err(|e| format!("failed to load tokenizer {}: {e}", path.display()))?;
+        .map_err(|e| format!("failed to load tokenizer {}: {e}", tokenizer_path.display()))?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("tuetoken")
-        .to_string();
-    let adapter = TueTokenAdapter::new(name, core);
+        .unwrap_or("tuetoken");
+    Ok((TueTokenAdapter::new(name, core), raw_bytes))
+}
+
+fn load_adapter(path: &Path, manifest: Option<&Path>) -> Result<TueTokenAdapter, String> {
+    let (adapter, raw_bytes) = load_tokenizer(path)?;
     if let Some(manifest_path) = manifest {
-        let m = ModelManifest::from_file(manifest_path)
+        let manifest = ModelManifest::from_file(manifest_path)
             .map_err(|e| format!("failed to load manifest {}: {e}", manifest_path.display()))?;
-        m.verify_bytes_and_tokenizer(&raw_bytes, &adapter)
-            .map_err(|e| format!("manifest verification failed: {e}"))?;
+        manifest
+            .verify_bytes_and_tokenizer(&raw_bytes, &adapter)
+            .map_err(|e| e.to_string())?;
     }
     Ok(adapter)
 }
@@ -216,7 +252,7 @@ fn run() -> Result<u8, String> {
             ir,
             json,
         } => {
-            let adapter = load_adapter(&tokenizer, manifest.as_ref())?;
+            let adapter = load_adapter(&tokenizer, manifest.as_deref())?;
             let policy_cfg = PolicyConfig::from_file(&policy)
                 .map_err(|e| format!("failed to load policy {}: {e}", policy.display()))?;
             let text = read_input(input, file)?;
@@ -282,7 +318,7 @@ fn run() -> Result<u8, String> {
             ir,
             json,
         } => {
-            let adapter = load_adapter(&tokenizer, manifest.as_ref())?;
+            let adapter = load_adapter(&tokenizer, manifest.as_deref())?;
             let text = read_input(input, file)?;
             let (ids, offsets) = adapter
                 .encode_with_offsets(&text, false)
@@ -378,6 +414,59 @@ fn run() -> Result<u8, String> {
             }
             Ok(0)
         }
+        Commands::Manifest {
+            tokenizer,
+            name,
+            out,
+        } => {
+            let (adapter, raw_bytes) = load_tokenizer(&tokenizer)?;
+            let manifest = ModelManifest {
+                name,
+                vocab_size: adapter.vocab_size(),
+                model_type: None,
+                pre_tokenizer: None,
+                special_tokens: adapter.special_tokens().to_vec(),
+                format: Some("huggingface-tokenizer-json".into()),
+                sha256: Some(sha256_hex(&raw_bytes)),
+                fixture_path: None,
+            };
+            let json = serde_json::to_string_pretty(&manifest)
+                .map_err(|e| format!("JSON serialization error: {e}"))?;
+            if let Some(path) = out {
+                let mut file = std::fs::File::create_new(&path)
+                    .map_err(|e| format!("failed to create manifest {}: {e}", path.display()))?;
+                writeln!(file, "{json}")
+                    .map_err(|e| format!("failed to write manifest {}: {e}", path.display()))?;
+            } else {
+                println!("{json}");
+            }
+            Ok(0)
+        }
+        Commands::Decode {
+            tokenizer,
+            manifest,
+            skip_special_tokens,
+            ids,
+        } => {
+            let ids: Vec<u32> = if ids.is_empty() {
+                serde_json::from_str(&read_input(None, None)?)
+                    .map_err(|e| format!("expected a JSON array of token IDs on stdin: {e}"))?
+            } else {
+                ids
+            };
+            let adapter = load_adapter(&tokenizer, manifest.as_deref())?;
+            if let Some(id) = ids.iter().find(|&&id| adapter.id_to_token(id).is_none()) {
+                return Err(format!("invalid token id: {id}"));
+            }
+            let decoded = adapter
+                .decode(&ids, skip_special_tokens)
+                .map_err(|e| format!("decode error: {e}"))?;
+            std::io::stdout()
+                .lock()
+                .write_all(decoded.as_bytes())
+                .map_err(|e| format!("failed to write decoded text: {e}"))?;
+            Ok(0)
+        }
         Commands::Compile {
             policy,
             tokenizer,
@@ -385,7 +474,7 @@ fn run() -> Result<u8, String> {
             out,
         } => {
             let specials = match tokenizer {
-                Some(ref tok_path) => load_adapter(tok_path, manifest.as_ref())?
+                Some(ref tok_path) => load_adapter(tok_path, manifest.as_deref())?
                     .special_tokens()
                     .to_vec(),
                 None => Vec::new(),

@@ -28,7 +28,7 @@ flowchart TB
         PROV["tp-provenance (ProvenanceMap & Token IR builder)"]
         DET["tp-detector (injection/exfil risk report)"]
         INF["tp-inference (entropy & linear scorer)"]
-        TEL["tp-telemetry (atomic counters & audit events)"]
+        TEL["tp-telemetry (consistent counters & audit events)"]
     end
 
     subgraph Core["Core Primitives & Tokenization"]
