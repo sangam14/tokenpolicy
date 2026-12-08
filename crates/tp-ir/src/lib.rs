@@ -43,6 +43,11 @@ impl ByteSpan {
         self.start < other.end && other.start < self.end
     }
 
+    /// True if `self` completely contains `other`.
+    pub fn contains(&self, other: &Self) -> bool {
+        self.start <= other.start && other.end <= self.end
+    }
+
     /// Deterministic match check for zero-length sanitized deletions `(pos, pos)`.
     /// Attaches to the token containing `pos` (`start <= pos && pos < end`), or
     /// the trailing token (`end == text_len`) when `pos == text_len`.
@@ -163,19 +168,16 @@ pub struct SpanAnnotation {
     pub rule_id: Option<String>,
 }
 
-/// Shift and clamp existing annotations through a sorted, non-overlapping list of
-/// single-pass replacements `(old_start, old_end, new_start, new_end)`.
-pub fn remap_annotations_after_edits(
-    annotations: &mut [SpanAnnotation],
-    edits: &[(usize, usize, usize, usize)],
-) {
+/// Remap a single half-open `ByteSpan` through a sorted, non-overlapping list
+/// of single-pass replacements `(old_start, old_end, new_start, new_end)`.
+pub fn remap_span(span: ByteSpan, edits: &[(usize, usize, usize, usize)]) -> ByteSpan {
     if edits.is_empty() {
-        return;
+        return span;
     }
     let remap_pos = |pos: usize, is_end: bool| -> usize {
         let mut shift: isize = 0;
         for &(old_s, old_e, new_s, new_e) in edits {
-            if pos < old_s || (!is_end && pos == old_s) {
+            if pos <= old_s {
                 return (pos as isize + shift).max(0) as usize;
             }
             if pos < old_e || (is_end && pos == old_e) {
@@ -186,10 +188,22 @@ pub fn remap_annotations_after_edits(
         (pos as isize + shift).max(0) as usize
     };
 
+    let ns = remap_pos(span.start, false);
+    let ne = remap_pos(span.end, true).max(ns);
+    ByteSpan::new(ns, ne)
+}
+
+/// Shift and clamp existing annotations through a sorted, non-overlapping list of
+/// single-pass replacements `(old_start, old_end, new_start, new_end)`.
+pub fn remap_annotations_after_edits(
+    annotations: &mut [SpanAnnotation],
+    edits: &[(usize, usize, usize, usize)],
+) {
+    if edits.is_empty() {
+        return;
+    }
     for ann in annotations {
-        let ns = remap_pos(ann.span.start, false);
-        let ne = remap_pos(ann.span.end, true).max(ns);
-        ann.span = ByteSpan::new(ns, ne);
+        ann.span = remap_span(ann.span, edits);
     }
 }
 

@@ -77,3 +77,48 @@ fn gateway_enforces_policy_template_capability_and_telemetry() {
     assert_eq!(snap.allow_count, 1);
     assert_eq!(snap.block_count, 1);
 }
+
+#[test]
+fn gateway_blocks_and_surfaces_cross_boundary_tokens_in_rendered_ir() {
+    use tp_tokenizer::{Tokenizer, TokenizerError};
+
+    // Custom tokenizer that produces a single token spanning across the template header/user boundary.
+    struct WholeSpanTokenizer;
+    impl Tokenizer for WholeSpanTokenizer {
+        fn name(&self) -> &str { "whole-span" }
+        fn vocab_size(&self) -> usize { 1 }
+        fn encode(&self, _text: &str, _add: bool) -> Result<Vec<u32>, TokenizerError> { Ok(vec![0]) }
+        fn encode_with_offsets(&self, text: &str, _add: bool) -> Result<(Vec<u32>, Vec<(usize, usize)>), TokenizerError> {
+            Ok((vec![0], vec![(0, text.len())]))
+        }
+        fn decode(&self, _ids: &[u32], _skip: bool) -> Result<String, TokenizerError> { Ok(String::new()) }
+        fn id_to_token(&self, _id: u32) -> Option<&str> { None }
+        fn token_to_id(&self, _tok: &str) -> Option<u32> { None }
+        fn special_tokens(&self) -> &[String] { &[] }
+        fn is_special_token(&self, _id: u32) -> bool { false }
+    }
+
+    let policy = PolicyConfig {
+        name: "cross-boundary".into(),
+        block_cross_boundary_tokens: true,
+        ..Default::default()
+    };
+    let telemetry = Arc::new(TelemetrySink::new());
+    let gw = Gateway::new(policy, CapabilityPolicy::default(), WholeSpanTokenizer, telemetry.clone()).unwrap();
+
+    let resp = gw
+        .handle_prompt(&GatewayRequest {
+            request_id: "cb-1".into(),
+            system_prompt: Some("sys".into()),
+            user_prompt: "usr".into(),
+            detector_block_threshold: None,
+        })
+        .unwrap();
+
+    assert!(!resp.allowed);
+    assert!(resp.rendered_prompt.is_none());
+    let ir = resp.rendered_token_ir.as_ref().expect("diagnostic rendered_token_ir");
+    assert_eq!(ir.cross_boundary_tokens().len(), 1);
+    assert!(resp.policy_result.findings.iter().any(|f| f.rule_id == "boundary.cross_trust"));
+    assert!(telemetry.recent_events()[0].findings_count >= 1);
+}

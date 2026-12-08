@@ -106,3 +106,23 @@ fn security_token_stream_annotates_zero_length_edits_and_spans() {
     assert_eq!(stream.tokens[1].rule_hits, vec!["guard.zero_width"]);
     assert_eq!(stream.cross_boundary_tokens().len(), 1);
 }
+
+#[test]
+fn remap_annotations_does_not_expand_span_ending_at_edit_start() {
+    use tp_ir::remap_annotations_after_edits;
+    let mut anns = vec![
+        SpanAnnotation {
+            span: ByteSpan::new(0, 3),
+            flags: TokenFlags::UNICODE_OBFUSCATED,
+            rule_id: Some("guard.bidi_override".into()),
+        },
+        SpanAnnotation {
+            span: ByteSpan::new(9, 12),
+            flags: TokenFlags::PATTERN_MATCHED,
+            rule_id: Some("after".into()),
+        },
+    ];
+    remap_annotations_after_edits(&mut anns, &[(3, 9, 3, 13)]);
+    assert_eq!(anns[0].span, ByteSpan::new(0, 3));
+    assert_eq!(anns[1].span, ByteSpan::new(13, 16));
+}

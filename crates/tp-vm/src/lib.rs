@@ -94,6 +94,7 @@ impl Vm {
     ) -> Result<VmResult, VmError> {
         let prog = &compiled.program;
         let mut working = input.to_string();
+        let mut working_prov = provenance.cloned();
         let mut sanitized_s1 = false;
         let mut modified_s2 = false;
         let mut blocked = false;
@@ -118,6 +119,9 @@ impl Vm {
                 Instruction::RunGuards(cfg) => {
                     let report = run_guards(&working, cfg);
                     working = report.text;
+                    if let Some(ref mut prov) = working_prov {
+                        prov.remap_after_edits(&report.edits);
+                    }
                     if report.modified {
                         sanitized_s1 = true;
                         cached_ids = None;
@@ -195,6 +199,7 @@ impl Vm {
                         tokenizer,
                         ids,
                         &mut working,
+                        &mut working_prov,
                         &mut blocked,
                         &mut warned,
                         &mut findings,
@@ -211,6 +216,7 @@ impl Vm {
                         !blocked,
                         compiled,
                         &mut working,
+                        &mut working_prov,
                         &mut blocked,
                         &mut warned,
                         &mut findings,
@@ -227,6 +233,7 @@ impl Vm {
                         !blocked,
                         compiled,
                         &mut working,
+                        &mut working_prov,
                         &mut blocked,
                         &mut warned,
                         &mut findings,
@@ -276,6 +283,7 @@ impl Vm {
                                         tokenizer,
                                         ids,
                                         &mut working,
+                                        &mut working_prov,
                                         &mut blocked,
                                         &mut warned,
                                         &mut findings,
@@ -288,6 +296,7 @@ impl Vm {
                                         false,
                                         compiled,
                                         &mut working,
+                                        &mut working_prov,
                                         &mut blocked,
                                         &mut warned,
                                         &mut findings,
@@ -300,6 +309,7 @@ impl Vm {
                                         false,
                                         compiled,
                                         &mut working,
+                                        &mut working_prov,
                                         &mut blocked,
                                         &mut warned,
                                         &mut findings,
@@ -316,8 +326,13 @@ impl Vm {
             }
         }
 
-        let token_ir =
-            build_security_token_stream(tokenizer, &working, false, provenance, &annotations)?;
+        let token_ir = build_security_token_stream(
+            tokenizer,
+            &working,
+            false,
+            working_prov.as_ref(),
+            &annotations,
+        )?;
 
         let token_count = match cached_ids.as_ref().map(|v| v.len()).or(last_token_count) {
             Some(n) => n,
@@ -420,6 +435,7 @@ impl Vm {
         tokenizer: &T,
         ids: &[u32],
         working: &mut String,
+        working_prov: &mut Option<ProvenanceMap>,
         blocked: &mut bool,
         warned: &mut bool,
         findings: &mut Vec<VmFinding>,
@@ -455,13 +471,18 @@ impl Vm {
 
         if !hit_tokens.is_empty() {
             match prog.special_tokens_action {
-                Action::Sanitize if allow_sanitize => {
+                Action::Sanitize if allow_sanitize && !*blocked => {
                     let (stripped, edits) =
                         compiled.special_auto.replace_all_with_edits(working, |_| "");
                     if stripped != *working {
-                        let shift_edits: Vec<_> =
-                            edits.iter().map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne)).collect();
+                        let shift_edits: Vec<_> = edits
+                            .iter()
+                            .map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne))
+                            .collect();
                         remap_annotations_after_edits(annotations, &shift_edits);
+                        if let Some(ref mut prov) = working_prov {
+                            prov.remap_after_edits(&shift_edits);
+                        }
                         for (_, _, _, ns, ne) in edits {
                             annotations.push(SpanAnnotation {
                                 span: ByteSpan::new(ns, ne),
@@ -513,6 +534,7 @@ impl Vm {
         allow_sanitize: bool,
         compiled: &CompiledProgram,
         working: &mut String,
+        working_prov: &mut Option<ProvenanceMap>,
         blocked: &mut bool,
         warned: &mut bool,
         findings: &mut Vec<VmFinding>,
@@ -523,6 +545,12 @@ impl Vm {
         if lit_span_hits.is_empty() {
             return false;
         }
+        let any_lit_block = lit_span_hits.iter().any(|&(idx, _, _)| {
+            let act = prog.literal_rules[idx].action;
+            act == Action::Block || (act == Action::Sanitize && (!allow_sanitize || *blocked))
+        });
+        let can_lit_sanitize = allow_sanitize && !*blocked && !any_lit_block;
+
         let mut modified = false;
         let mut seen_indices = Vec::new();
         let mut any_sanitize = false;
@@ -531,12 +559,12 @@ impl Vm {
             if !seen_indices.contains(&idx) {
                 seen_indices.push(idx);
                 match rule.action {
-                    Action::Sanitize if allow_sanitize => any_sanitize = true,
+                    Action::Sanitize if can_lit_sanitize => any_sanitize = true,
                     Action::Sanitize | Action::Block => *blocked = true,
                     Action::Warn => *warned = true,
                     Action::Allow => {}
                 }
-                findings.push(FindingOrVm {
+                findings.push(VmFinding {
                     stage,
                     rule_id: rule.id.clone(),
                     action: rule.action,
@@ -544,9 +572,9 @@ impl Vm {
                         .description
                         .clone()
                         .unwrap_or_else(|| format!("Matched rule '{}'", rule.id)),
-                }.into());
+                });
             }
-            if rule.action != Action::Sanitize || !allow_sanitize {
+            if !can_lit_sanitize || rule.action != Action::Sanitize {
                 annotations.push(SpanAnnotation {
                     span: ByteSpan::new(s, e),
                     flags: TokenFlags::PATTERN_MATCHED,
@@ -570,6 +598,9 @@ impl Vm {
                     .map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne))
                     .collect();
                 remap_annotations_after_edits(annotations, &shift_edits);
+                if let Some(ref mut prov) = working_prov {
+                    prov.remap_after_edits(&shift_edits);
+                }
                 for (idx, _, _, ns, ne) in edits {
                     let rule = &prog.literal_rules[idx];
                     if rule.action == Action::Sanitize {
@@ -593,6 +624,7 @@ impl Vm {
         allow_sanitize: bool,
         compiled: &CompiledProgram,
         working: &mut String,
+        working_prov: &mut Option<ProvenanceMap>,
         blocked: &mut bool,
         warned: &mut bool,
         findings: &mut Vec<VmFinding>,
@@ -600,15 +632,28 @@ impl Vm {
     ) -> bool {
         let prog = &compiled.program;
         let hits = compiled.regex_auto.matched_indices(working);
+        if hits.is_empty() {
+            return false;
+        }
+        let any_regex_block = hits.iter().any(|&idx| {
+            let act = prog.regex_rules[idx].action;
+            act == Action::Block || (act == Action::Sanitize && (!allow_sanitize || *blocked))
+        });
+        let can_regex_sanitize = allow_sanitize && !*blocked && !any_regex_block;
+
         let mut modified = false;
         for idx in hits {
             let rule = &prog.regex_rules[idx];
             match rule.action {
-                Action::Sanitize if allow_sanitize => {
+                Action::Sanitize if can_regex_sanitize => {
                     let repl = rule.replacement.as_deref().unwrap_or("[REDACTED]");
-                    let (next, edits) = compiled.regex_auto.replace_index_with_edits(working, idx, repl);
+                    let (next, edits) =
+                        compiled.regex_auto.replace_index_with_edits(working, idx, repl);
                     if next != *working {
                         remap_annotations_after_edits(annotations, &edits);
+                        if let Some(ref mut prov) = working_prov {
+                            prov.remap_after_edits(&edits);
+                        }
                         for (_, _, ns, ne) in edits {
                             annotations.push(SpanAnnotation {
                                 span: ByteSpan::new(ns, ne),
@@ -657,23 +702,5 @@ impl Vm {
             });
         }
         modified
-    }
-}
-
-struct FindingOrVm {
-    stage: u8,
-    rule_id: String,
-    action: Action,
-    message: String,
-}
-
-impl From<FindingOrVm> for VmFinding {
-    fn from(v: FindingOrVm) -> Self {
-        VmFinding {
-            stage: v.stage,
-            rule_id: v.rule_id,
-            action: v.action,
-            message: v.message,
-        }
     }
 }

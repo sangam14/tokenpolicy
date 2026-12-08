@@ -543,6 +543,7 @@ dependencies = [
  "tp-telemetry",
  "tp-template",
  "tp-tokenizer",
+ "tp-unicode",
  "tuetoken-core",
 ]
 

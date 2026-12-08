@@ -7,6 +7,7 @@ description = "End-to-end LLM gateway enforcement pipeline for TokenPolicy"
 
 [dependencies]
 tp-ir = { path = "../tp-ir" }
+tp-unicode = { path = "../tp-unicode" }
 tp-policy = { path = "../tp-policy", default-features = false }
 tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
 tp-detector = { path = "../tp-detector" }

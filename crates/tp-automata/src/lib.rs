@@ -106,7 +106,7 @@ impl LiteralAutomaton {
             edits.push((pat_idx, m.start(), m.end(), new_start, new_end));
             last = m.end();
         }
-        if last == 0 {
+        if edits.is_empty() {
             return (text.to_string(), Vec::new());
         }
         out.push_str(&text[last..]);
@@ -222,7 +222,7 @@ impl RegexAutomaton {
             edits.push((m.start(), m.end(), new_start, new_end));
             last = m.end();
         }
-        if last == 0 {
+        if edits.is_empty() {
             return (text.to_string(), Vec::new());
         }
         out.push_str(&text[last..]);

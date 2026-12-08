@@ -6,12 +6,13 @@ use thiserror::Error;
 use tp_capability::{CapabilityDecision, CapabilityError, CapabilityGuard, CapabilityPolicy, ToolCall};
 use tp_detector::{Detector, DetectorError, DetectorReport};
 use tp_ir::SecurityTokenStream;
-use tp_policy::engine::{EvaluationResult, PolicyEngine};
+use tp_policy::engine::{EvaluationResult, Finding, PolicyEngine};
 use tp_policy::policy::{PolicyConfig, PolicyError, Verdict};
 use tp_provenance::{build_security_token_stream, TrustLevel};
 use tp_telemetry::{AuditEvent, TelemetrySink, TelemetryVerdict};
 use tp_template::{Role, TemplateBuilder, TemplateError};
 use tp_tokenizer::{Tokenizer, TokenizerError};
+use tp_unicode::Action;
 
 #[derive(Debug, Error)]
 pub enum GatewayError {
@@ -69,7 +70,7 @@ impl<T: Tokenizer> Gateway<T> {
     }
 
     pub fn handle_prompt(&self, req: &GatewayRequest) -> Result<GatewayResponse, GatewayError> {
-        let policy_result = self.engine.evaluate(&req.user_prompt)?;
+        let mut policy_result = self.engine.evaluate(&req.user_prompt)?;
         let detector_report = self.detector.analyze(&req.user_prompt);
 
         let detector_blocked = req
@@ -100,13 +101,29 @@ impl<T: Tokenizer> Gateway<T> {
                         Some(&rendered.provenance),
                         &[],
                     )?;
-                    if self.engine.policy().block_cross_boundary_tokens
-                        && !ir.cross_boundary_tokens().is_empty()
-                    {
-                        allowed = false;
+                    rendered_token_ir = Some(ir);
+                    if self.engine.policy().block_cross_boundary_tokens {
+                        let cross_cnt = rendered_token_ir
+                            .as_ref()
+                            .map(|s| s.cross_boundary_tokens().len())
+                            .unwrap_or(0);
+                        if cross_cnt > 0 {
+                            allowed = false;
+                            policy_result.verdict = Verdict::Block;
+                            policy_result.sanitized_text = None;
+                            policy_result.findings.push(Finding {
+                                stage: 3,
+                                rule_id: "boundary.cross_trust".into(),
+                                action: Action::Block,
+                                message: format!(
+                                    "Detected {cross_cnt} rendered token(s) crossing trust boundaries"
+                                ),
+                            });
+                        } else {
+                            rendered_prompt = Some(rendered.text);
+                        }
                     } else {
                         rendered_prompt = Some(rendered.text);
-                        rendered_token_ir = Some(ir);
                     }
                 }
                 Err(_) => {

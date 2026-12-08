@@ -60,6 +60,19 @@ impl ProvenanceMap {
         false
     }
 
+    /// Shift and clamp provenance tags across single-pass sorted edits `(old_s, old_e, new_s, new_e)`.
+    pub fn remap_after_edits(&mut self, edits: &[(usize, usize, usize, usize)]) {
+        if edits.is_empty() {
+            return;
+        }
+        for tag in &mut self.spans {
+            let mapped = tp_ir::remap_span(ByteSpan::new(tag.start, tag.end), edits);
+            tag.start = mapped.start;
+            tag.end = mapped.end;
+        }
+        self.spans.retain(|s| s.start < s.end);
+    }
+
     /// Map encoded tokens (via `encode_with_offsets`) to their overlapping `TrustLevel`.
     pub fn token_trusts<T: Tokenizer>(
         &self,

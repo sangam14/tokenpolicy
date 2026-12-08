@@ -271,3 +271,96 @@ fn custom_tokenizer_without_offsets_falls_back_cleanly() {
     assert_eq!(res.token_ir.tokens[0].span.start, 0);
     assert_eq!(res.token_ir.tokens[0].span.end, 3);
 }
+
+#[test]
+fn zero_width_at_start_and_end_attach_without_panic() {
+    let core = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let adapter = TueTokenAdapter::new("mini-bpe", core);
+    let policy = PolicyConfig {
+        guards: GuardConfig {
+            zero_width: Action::Sanitize,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, adapter).unwrap();
+
+    let start_res = engine.evaluate("\u{200B}hello").unwrap();
+    assert_eq!(start_res.sanitized_text.as_deref(), Some("hello"));
+    assert!(start_res.token_ir.tokens[0].flags.contains(TokenFlags::UNICODE_OBFUSCATED));
+    assert!(start_res.token_ir.tokens[0].flags.contains(TokenFlags::SANITIZED));
+
+    let end_res = engine.evaluate("hi\u{200B}").unwrap();
+    assert_eq!(end_res.sanitized_text.as_deref(), Some("hi"));
+    let last = end_res.token_ir.tokens.last().unwrap();
+    assert!(last.flags.contains(TokenFlags::UNICODE_OBFUSCATED));
+    assert!(last.flags.contains(TokenFlags::SANITIZED));
+}
+
+#[test]
+fn provenance_map_is_remapped_across_stage1_and_stage2_sanitization() {
+    let core = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let adapter = TueTokenAdapter::new("mini-bpe", core);
+    let policy = PolicyConfig {
+        guards: GuardConfig {
+            zero_width: Action::Sanitize,
+            ..Default::default()
+        },
+        rules: vec![Rule {
+            id: "rep".into(),
+            pattern: "X".into(),
+            is_regex: false,
+            action: Action::Sanitize,
+            replacement: Some("SYS".into()),
+            description: None,
+        }],
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, adapter).unwrap();
+    // Input: "X \u{200B}hello"
+    //        0..2 = System ("X "), 2..5 = zero-width, 5..10 = Developer ("hello")
+    // After Stage 1 + 2: "SYS hello" -> "SYS " is [0..4), "hello" is [4..9)
+    let mut prov = ProvenanceMap::new();
+    prov.push(0, 5, TrustLevel::System, "sys");
+    prov.push(5, 10, TrustLevel::Developer, "dev");
+
+    let res = engine.evaluate_with_provenance("X \u{200B}hello", Some(&prov)).unwrap();
+    assert_eq!(res.sanitized_text.as_deref(), Some("SYS hello"));
+    assert_eq!(res.token_ir.tokens.last().unwrap().surface, "hello");
+    assert_eq!(res.token_ir.tokens.last().unwrap().trust, TrustLevel::Developer);
+}
+
+#[test]
+fn warn_bidi_before_sanitize_does_not_bleed_into_replacement() {
+    let core = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let adapter = TueTokenAdapter::new("mini-bpe", core);
+    let policy = PolicyConfig {
+        guards: GuardConfig {
+            bidi_override: Action::Warn,
+            ..Default::default()
+        },
+        rules: vec![Rule {
+            id: "rep".into(),
+            pattern: "SECRET".into(),
+            is_regex: false,
+            action: Action::Sanitize,
+            replacement: Some("[REDACTED]".into()),
+            description: None,
+        }],
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, adapter).unwrap();
+    let res = engine.evaluate("\u{202E}SECRET").unwrap();
+    assert_eq!(res.sanitized_text.as_deref(), Some("\u{202E}[REDACTED]"));
+    // The `[REDACTED]` tokens after the 3-byte bidi char must NOT carry UNICODE_OBFUSCATED!
+    let redacted_tokens: Vec<_> = res
+        .token_ir
+        .tokens
+        .iter()
+        .filter(|t| t.span.start >= 3)
+        .collect();
+    assert!(!redacted_tokens.is_empty());
+    assert!(redacted_tokens
+        .iter()
+        .all(|t| !t.flags.contains(TokenFlags::UNICODE_OBFUSCATED)));
+}

@@ -56,6 +56,7 @@ pub struct GuardReport {
     pub modified: bool,
     pub blocked: bool,
     pub findings: Vec<GuardFinding>,
+    pub edits: Vec<(usize, usize, usize, usize)>,
 }
 
 fn is_zero_width(c: char) -> bool {
@@ -89,12 +90,15 @@ fn is_combining_mark(c: char) -> bool {
 
 fn record_char_guard(
     ch: char,
+    in_start: usize,
+    in_end: usize,
     action: Action,
     out: &mut String,
     modified: &mut bool,
     blocked: &mut bool,
     count: &mut usize,
     spans: &mut Vec<(usize, usize)>,
+    edits: &mut Vec<(usize, usize, usize, usize)>,
 ) {
     *count += 1;
     let pos = out.len();
@@ -104,6 +108,13 @@ fn record_char_guard(
             if spans.last().copied() != Some((pos, pos)) {
                 spans.push((pos, pos));
             }
+            if let Some(last_edit) = edits.last_mut() {
+                if last_edit.1 == in_start && last_edit.2 == pos && last_edit.3 == pos {
+                    last_edit.1 = in_end;
+                    return;
+                }
+            }
+            edits.push((in_start, in_end, pos, pos));
         }
         Action::Block => {
             *blocked = true;
@@ -124,6 +135,7 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
     let mut out = String::with_capacity(input.len());
     let mut modified = false;
     let mut blocked = false;
+    let mut edits = Vec::new();
 
     let mut zw_count = 0usize;
     let mut zw_spans = Vec::new();
@@ -135,16 +147,20 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
     let mut comb_spans = Vec::new();
     let mut combining_run = 0usize;
 
-    for ch in input.chars() {
+    for (in_start, ch) in input.char_indices() {
+        let in_end = in_start + ch.len_utf8();
         if is_zero_width(ch) {
             record_char_guard(
                 ch,
+                in_start,
+                in_end,
                 cfg.zero_width,
                 &mut out,
                 &mut modified,
                 &mut blocked,
                 &mut zw_count,
                 &mut zw_spans,
+                &mut edits,
             );
             continue;
         }
@@ -152,12 +168,15 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
         if is_bidi_override(ch) {
             record_char_guard(
                 ch,
+                in_start,
+                in_end,
                 cfg.bidi_override,
                 &mut out,
                 &mut modified,
                 &mut blocked,
                 &mut bidi_count,
                 &mut bidi_spans,
+                &mut edits,
             );
             continue;
         }
@@ -165,12 +184,15 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
         if is_disallowed_control(ch) {
             record_char_guard(
                 ch,
+                in_start,
+                in_end,
                 cfg.control_chars,
                 &mut out,
                 &mut modified,
                 &mut blocked,
                 &mut ctrl_count,
                 &mut ctrl_spans,
+                &mut edits,
             );
             continue;
         }
@@ -180,12 +202,15 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
             if combining_run > cfg.max_combining_marks {
                 record_char_guard(
                     ch,
+                    in_start,
+                    in_end,
                     cfg.excessive_combining,
                     &mut out,
                     &mut modified,
                     &mut blocked,
                     &mut comb_excess,
                     &mut comb_spans,
+                    &mut edits,
                 );
                 continue;
             }
@@ -245,5 +270,6 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
         modified,
         blocked,
         findings,
+        edits,
     }
 }

@@ -54,4 +54,9 @@ fn matched_spans_and_replacement_spans_align_with_output_text() {
     let (re_out, re_spans) = re.replace_index_with_spans("call 123-4567 and 999-0000", 0, "[NUM]");
     assert_eq!(re_out, "call [NUM] and [NUM]");
     assert_eq!(re_spans, vec![(5, 10), (15, 20)]);
+
+    let prefix_re = RegexAutomaton::new([r"^"]).unwrap();
+    let (p_out, p_edits) = prefix_re.replace_index_with_edits("hello", 0, "PREFIX:");
+    assert_eq!(p_out, "PREFIX:hello");
+    assert_eq!(p_edits, vec![(0, 0, 0, 7)]);
 }
