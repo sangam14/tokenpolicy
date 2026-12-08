@@ -16,7 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Fetch the advertised ref so checkout does not request a raw commit SHA.
+          ref: ${{ github.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Select the triggering commit
+        run: git switch --detach "$GITHUB_SHA"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
