@@ -21,7 +21,31 @@ Instead of returning bare integer IDs (`Vec<u32>`), TokenPolicy emits a **`Secur
 
 1. **Stage 1 — Unicode & Obfuscation Guards (`tp-unicode`)**: Scans/strips zero-width characters, bidirectional overrides, disallowed control characters, and excessive combining marks *before* pattern rules run, recording working-text spans/edit points.
 2. **Stage 2 — Automata, Budgets & Special Tokens (`tp-automata`, `tp-policy`, `tp-vm`)**: Evaluates `max_bytes`, `max_tokens`, restricted special tokens, `LiteralAutomaton` (`aho-corasick` leftmost-longest), and `RegexAutomaton` (`RegexSet` + literal `NoExpand` replacement).
-3. **Stage 3 — Post-Sanitization Re-Evaluation**: Whenever Stage 2 mutates text, the engine re-tokenizes and re-checks budgets/rules once (bounded) so sanitization can never push token counts over `max_tokens` or introduce violations. Cross-trust boundary tokens (`CROSSES_TRUST_BOUNDARY`) are flagged and optionally blocked (`block_cross_boundary_tokens`).
+3. **Stage 3 — Post-Sanitization Re-Evaluation**: Whenever Stage 2 mutates text, the engine re-tokenizes and re-checks budgets/rules once (bounded). A resulting violation follows its configured action (`Block`, `Warn`, or `Allow`); `Warn` and `Allow` are not hard enforcement. Cross-trust boundary tokens (`CROSSES_TRUST_BOUNDARY`) are flagged and optionally blocked (`block_cross_boundary_tokens`).
+
+## Intended Use Case
+
+TokenPolicy is a pre-model policy gate for Rust LLM applications that need to
+inspect user prompts and authorize agent tool calls before the application
+forwards a prompt to a model or executes a tool. Its tokenizer-aware budgets,
+configured text rules, Unicode guards, and provenance-aware token stream are
+useful when an application needs explicit, inspectable decisions rather than
+only a generic moderation score.
+
+A typical integration is:
+
+1. The application authenticates the user and sends the prompt to
+   `/v1/evaluate`.
+2. If the response is allowed, the application forwards its returned
+   `rendered_prompt` to its chosen model provider.
+3. Before executing an agent tool call, the application checks it with
+   `/v1/tools/authorize` and still owns the actual execution and side effects.
+
+This is an application-controlled policy component, not a transparent model
+proxy or a complete prompt-injection defense. The detector is heuristic, tool
+execution is not sandboxed, and the HTTP service does not provide application
+authentication. See the [threat model](docs/THREAT_MODEL.md) and keep the
+service behind an authenticated ingress.
 
 ## 16-Crate Workspace
 
@@ -50,6 +74,30 @@ Additional workspace directories:
 - `models/manifests/` — tokenizer model manifest metadata
 - `verification/{kani,verus,lean}/` — Kani proof harness, Verus specification, and a Lean 4 Stage 3 model
 - `fuzz/`, `benches/`, `examples/` — `cargo-fuzz` targets, benchmark placeholder, and CLI usage example
+
+## Roadmap to Adoption
+
+This is a proposed sequence, not a dated commitment. Recognition as useful
+security middleware should come from reproducible evidence and real
+integrations, not feature count.
+
+1. **Validate one narrow workflow:** publish a runnable Rust example that
+   checks a prompt and gates a tool call using a real tokenizer backend; get
+   feedback from a small number of application teams.
+2. **Publish evidence:** maintain benign and adversarial evaluation sets,
+   report false-positive and false-negative results by scenario, and publish
+   reproducible latency and memory benchmarks. Arrange an independent review
+   of the threat model and security-sensitive code.
+3. **Close production gaps:** prioritize durable/exportable audit sinks,
+   deployment guidance for authentication and rate limits, certificate
+   rotation, and clear API/semver guarantees based on pilot feedback.
+4. **Make adoption easy:** publish versioned crates and API docs, maintain
+   tokenizer and framework integration examples, provide a security reporting
+   process, and keep releases and evaluation results reproducible.
+
+The near-term success criterion is a documented integration that teams can
+evaluate against their own traffic—not a claim that TokenPolicy prevents all
+prompt injection.
 
 ## Quick Start
 
