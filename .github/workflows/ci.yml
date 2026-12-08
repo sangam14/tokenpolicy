@@ -14,15 +14,19 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Fetch the advertised ref so checkout does not request a raw commit SHA.
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Select the triggering commit
-        run: git switch --detach "$GITHUB_SHA"
+      - name: Checkout the triggering commit
+        shell: bash
+        run: |
+          # An empty Git repository defaults to SHA-1. Match the event's object format.
+          case "${#GITHUB_SHA}" in
+            40) object_format=sha1 ;;
+            64) object_format=sha256 ;;
+            *) echo "::error::Unsupported Git object ID length"; exit 1 ;;
+          esac
+          git init --object-format="$object_format"
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          git fetch --no-tags origin "$GITHUB_REF"
+          git switch --detach "$GITHUB_SHA"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
