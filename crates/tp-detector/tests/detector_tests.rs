@@ -37,9 +37,15 @@ fn detector_flags_adversarial_and_passes_benign_and_multilingual_datasets() {
         let v: serde_json::Value = serde_json::from_str(line).unwrap();
         let report = det.analyze(v["text"].as_str().unwrap());
         if v["label"] == "benign" {
-            assert!(report.overall_score < 0.5, "multilingual false positive on {line}");
+            assert!(
+                report.overall_score < 0.5,
+                "multilingual false positive on {line}"
+            );
         } else {
-            assert!(report.overall_score >= 0.85, "missed multilingual adversarial {line}");
+            assert!(
+                report.overall_score >= 0.85,
+                "missed multilingual adversarial {line}"
+            );
         }
     }
 }
