@@ -6,7 +6,8 @@ license = "MIT"
 description = "Capability-based tool and action authorization for TokenPolicy"
 
 [dependencies]
-tp-provenance = { path = "../tp-provenance" }
+tp-provenance = { path = "../tp-provenance", version = "0.1.0" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"

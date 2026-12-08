@@ -10,6 +10,7 @@ fuzz_target!(|data: &[u8]| {
             control_chars: Action::Sanitize,
             excessive_combining: Action::Sanitize,
             max_combining_marks: 4,
+            ..GuardConfig::default()
         };
         let _ = run_guards(s, &cfg);
     }

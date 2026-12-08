@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "pq-tls")]
-use std::io::{BufReader, Error, ErrorKind};
+use std::io::{Error, ErrorKind};
 #[cfg(feature = "pq-tls")]
 use std::path::Path;
 use std::sync::Arc;
@@ -117,18 +117,23 @@ fn pq_tls_server_config(
     certificate_path: &Path,
     private_key_path: &Path,
 ) -> Result<Arc<rustls::ServerConfig>, std::io::Error> {
-    let certificates =
-        rustls_pemfile::certs(&mut BufReader::new(std::fs::File::open(certificate_path)?))
-            .collect::<Result<Vec<_>, _>>()?;
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+
+    let pem_error = |error| match error {
+        rustls::pki_types::pem::Error::Io(error) => error,
+        error => Error::new(ErrorKind::InvalidData, error),
+    };
+    let certificates = CertificateDer::pem_file_iter(certificate_path)
+        .map_err(pem_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(pem_error)?;
     if certificates.is_empty() {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "TLS certificate file contains no certificates",
         ));
     }
-    let private_key =
-        rustls_pemfile::private_key(&mut BufReader::new(std::fs::File::open(private_key_path)?))?
-            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "TLS private key file is empty"))?;
+    let private_key = PrivateKeyDer::from_pem_file(private_key_path).map_err(pem_error)?;
 
     build_pq_tls_server_config(certificates, private_key)
 }

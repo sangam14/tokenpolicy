@@ -167,7 +167,7 @@ impl PolicyConfig {
     }
 
     pub fn from_yaml_str(s: &str) -> Result<Self, PolicyError> {
-        let cfg: Self = serde_yml::from_str(s).map_err(|e| PolicyError::Parse(e.to_string()))?;
+        let cfg: Self = serde_saphyr::from_str(s).map_err(|e| PolicyError::Parse(e.to_string()))?;
         cfg.validate()?;
         Ok(cfg)
     }

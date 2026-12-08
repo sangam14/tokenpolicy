@@ -198,7 +198,7 @@ fn load_capability(path: Option<&PathBuf>) -> Result<CapabilityPolicy, String> {
     match ext.as_str() {
         "json" => serde_json::from_str(&s).map_err(|e| format!("capability JSON error: {e}")),
         "yaml" | "yml" => {
-            serde_yml::from_str(&s).map_err(|e| format!("capability YAML error: {e}"))
+            serde_saphyr::from_str(&s).map_err(|e| format!("capability YAML error: {e}"))
         }
         other => Err(format!("unsupported capability format {other:?}")),
     }

@@ -6,13 +6,13 @@ license = "MIT"
 description = "Compiles PolicyConfig and policy packs into validated tp-ir PolicyProgram"
 
 [dependencies]
-tp-ir = { path = "../tp-ir" }
-tp-policy = { path = "../tp-policy", default-features = false }
-tp-unicode = { path = "../tp-unicode" }
-tp-automata = { path = "../tp-automata" }
+tp-ir = { path = "../tp-ir", version = "0.1.0" }
+tp-policy = { path = "../tp-policy", version = "0.1.0", default-features = false }
+tp-unicode = { path = "../tp-unicode", version = "0.1.0" }
+tp-automata = { path = "../tp-automata", version = "0.1.0" }
 thiserror = "2"
 
 [dev-dependencies]
-tp-vm = { path = "../tp-vm" }
-tp-tokenizer = { path = "../tp-tokenizer" }
-tuetoken-core = { path = "../tuetoken-core" }
+tp-vm = { path = "../tp-vm", version = "0.1.0" }
+tp-tokenizer = { path = "../tp-tokenizer", version = "0.1.0" }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12" }

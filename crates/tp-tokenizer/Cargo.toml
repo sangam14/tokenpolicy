@@ -10,11 +10,11 @@ default = ["tuetoken"]
 tuetoken = ["dep:tuetoken-core"]
 
 [dependencies]
-tuetoken-core = { path = "../tuetoken-core", optional = true }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 
 [dev-dependencies]
-tuetoken-core = { path = "../tuetoken-core" }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12" }

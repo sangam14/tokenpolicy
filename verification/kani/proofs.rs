@@ -15,6 +15,7 @@ mod proofs {
                 control_chars: Action::Sanitize,
                 excessive_combining: Action::Sanitize,
                 max_combining_marks: 2,
+                ..GuardConfig::default()
             };
             let report = run_guards(s, &cfg);
             assert!(report.text.len() <= s.len());

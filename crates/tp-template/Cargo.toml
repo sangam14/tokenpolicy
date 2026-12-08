@@ -6,7 +6,7 @@ license = "MIT"
 description = "Chat-template rendering and structural boundary guards for TokenPolicy"
 
 [dependencies]
-tp-provenance = { path = "../tp-provenance" }
-tp-automata = { path = "../tp-automata" }
+tp-provenance = { path = "../tp-provenance", version = "0.1.0" }
+tp-automata = { path = "../tp-automata", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

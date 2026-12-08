@@ -1,4 +1,5 @@
 /target
+/fuzz/target
 **/.lake/
 .superpowers/
 docs/superpowers/

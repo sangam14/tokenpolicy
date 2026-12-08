@@ -6,6 +6,6 @@ license = "MIT"
 description = "Typed intermediate representation and bytecode program for TokenPolicy"
 
 [dependencies]
-tp-unicode = { path = "../tp-unicode" }
+tp-unicode = { path = "../tp-unicode", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

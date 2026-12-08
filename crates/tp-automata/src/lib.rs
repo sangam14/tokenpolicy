@@ -23,11 +23,29 @@ pub enum AutomataError {
 #[derive(Debug, Clone)]
 pub struct LiteralAutomaton {
     ac: Option<AhoCorasick>,
+    overlapping: Option<AhoCorasick>,
     pattern_count: usize,
 }
 
 impl LiteralAutomaton {
     pub fn new<I, S>(patterns: I) -> Result<Self, AutomataError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        Self::build(patterns, false)
+    }
+
+    /// Also compile a matcher that can report overlapping policy hits.
+    pub fn new_with_overlaps<I, S>(patterns: I) -> Result<Self, AutomataError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        Self::build(patterns, true)
+    }
+
+    fn build<I, S>(patterns: I, report_overlaps: bool) -> Result<Self, AutomataError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -40,6 +58,7 @@ impl LiteralAutomaton {
         if pats.is_empty() {
             return Ok(Self {
                 ac: None,
+                overlapping: None,
                 pattern_count: 0,
             });
         }
@@ -47,8 +66,14 @@ impl LiteralAutomaton {
             .match_kind(MatchKind::LeftmostLongest)
             .build(&pats)
             .map_err(|e| AutomataError::Build(e.to_string()))?;
+        let overlapping = if report_overlaps {
+            Some(AhoCorasick::new(&pats).map_err(|e| AutomataError::Build(e.to_string()))?)
+        } else {
+            None
+        };
         Ok(Self {
             ac: Some(ac),
+            overlapping,
             pattern_count,
         })
     }
@@ -84,11 +109,24 @@ impl LiteralAutomaton {
             .collect()
     }
 
+    /// Return all policy hits when overlapping detection was enabled.
+    pub fn policy_spans(&self, text: &str) -> Vec<(usize, usize, usize)> {
+        let Some(ac) = &self.overlapping else {
+            return self.matched_spans(text);
+        };
+        let mut hits: Vec<_> = ac
+            .find_overlapping_iter(text)
+            .map(|m| (m.pattern().as_usize(), m.start(), m.end()))
+            .collect();
+        hits.sort_unstable_by_key(|&(index, start, end)| (start, std::cmp::Reverse(end), index));
+        hits
+    }
+
     /// Single-pass leftmost-longest replacement returning `(new_text, Vec<LiteralEdit>)`.
     pub fn replace_all_with_edits<'a, F>(
         &self,
         text: &str,
-        mut replacer: F,
+        replacer: F,
     ) -> (String, Vec<LiteralEdit>)
     where
         F: FnMut(usize) -> &'a str,
@@ -96,21 +134,35 @@ impl LiteralAutomaton {
         let Some(ref ac) = self.ac else {
             return (text.to_string(), Vec::new());
         };
+        Self::replace_spans_with_edits(
+            text,
+            ac.find_iter(text)
+                .map(|m| (m.pattern().as_usize(), m.start(), m.end())),
+            replacer,
+        )
+    }
+
+    /// Apply selected matches in leftmost-longest order, skipping overlaps.
+    pub fn replace_spans_with_edits<'a, F>(
+        text: &str,
+        spans: impl IntoIterator<Item = (usize, usize, usize)>,
+        mut replacer: F,
+    ) -> (String, Vec<LiteralEdit>)
+    where
+        F: FnMut(usize) -> &'a str,
+    {
         let mut out = String::with_capacity(text.len());
         let mut edits = Vec::new();
-        let mut last = 0usize;
-        for m in ac.find_iter(text) {
-            out.push_str(&text[last..m.start()]);
-            let pat_idx = m.pattern().as_usize();
-            let rep = replacer(pat_idx);
+        let mut last = 0;
+        for (pattern_index, start, end) in spans {
+            if start < last {
+                continue;
+            }
+            out.push_str(&text[last..start]);
             let new_start = out.len();
-            out.push_str(rep);
-            let new_end = out.len();
-            edits.push((pat_idx, m.start(), m.end(), new_start, new_end));
-            last = m.end();
-        }
-        if edits.is_empty() {
-            return (text.to_string(), Vec::new());
+            out.push_str(replacer(pattern_index));
+            edits.push((pattern_index, start, end, new_start, out.len()));
+            last = end;
         }
         out.push_str(&text[last..]);
         (out, edits)

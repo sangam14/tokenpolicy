@@ -10,18 +10,18 @@ name = "tokenpolicy"
 path = "src/main.rs"
 
 [dependencies]
-tp-ir = { path = "../tp-ir" }
-tp-provenance = { path = "../tp-provenance" }
-tp-policy = { path = "../tp-policy" }
-tp-compiler = { path = "../tp-compiler" }
-tp-tokenizer = { path = "../tp-tokenizer" }
-tp-unicode = { path = "../tp-unicode" }
-tp-capability = { path = "../tp-capability" }
-tp-telemetry = { path = "../tp-telemetry" }
-tp-gateway = { path = "../tp-gateway", features = ["http", "pq-tls"] }
-tuetoken-core = { path = "../tuetoken-core" }
+tp-ir = { path = "../tp-ir", version = "0.1.0" }
+tp-provenance = { path = "../tp-provenance", version = "0.1.0" }
+tp-policy = { path = "../tp-policy", version = "0.1.0" }
+tp-compiler = { path = "../tp-compiler", version = "0.1.0" }
+tp-tokenizer = { path = "../tp-tokenizer", version = "0.1.0" }
+tp-unicode = { path = "../tp-unicode", version = "0.1.0" }
+tp-capability = { path = "../tp-capability", version = "0.1.0" }
+tp-telemetry = { path = "../tp-telemetry", version = "0.1.0" }
+tp-gateway = { path = "../tp-gateway", version = "0.1.0", features = ["http", "pq-tls"] }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yml = "0.0.12"
+serde-saphyr = { version = "0.0.29", default-features = false, features = ["deserialize"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

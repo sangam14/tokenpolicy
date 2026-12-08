@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::ops::{BitOr, BitOrAssign};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeSet, BinaryHeap},
+};
 use thiserror::Error;
 use tp_unicode::{Action, GuardConfig};
 
@@ -175,16 +179,23 @@ pub fn remap_span(span: ByteSpan, edits: &[(usize, usize, usize, usize)]) -> Byt
         return span;
     }
     let remap_pos = |pos: usize, is_end: bool| -> usize {
-        let mut shift: isize = 0;
-        for &(old_s, old_e, new_s, new_e) in edits {
-            if pos <= old_s {
-                return (pos as isize + shift).max(0) as usize;
+        let index = edits.partition_point(|&(old_s, old_e, _, _)| {
+            if is_end {
+                old_e < pos
+            } else {
+                old_e <= pos && old_s < pos
             }
-            if pos < old_e || (is_end && pos == old_e) {
+        });
+        if let Some(&(old_s, _, new_s, new_e)) = edits.get(index) {
+            if pos > old_s {
                 return if is_end { new_e } else { new_s };
             }
-            shift = new_e as isize - old_e as isize;
         }
+
+        let shift = index.checked_sub(1).map_or(0, |previous| {
+            let (_, old_e, _, new_e) = edits[previous];
+            new_e as isize - old_e as isize
+        });
         (pos as isize + shift).max(0) as usize
     };
 
@@ -265,31 +276,89 @@ impl SecurityTokenStream {
             if inp.crosses_boundary {
                 flags.insert(TokenFlags::CROSSES_TRUST_BOUNDARY);
             }
-            let mut rule_hits = Vec::new();
-            for ann in annotations {
-                if inp.span.matches_annotation(&ann.span, text_len) {
-                    flags |= ann.flags;
-                    if let Some(ref rid) = ann.rule_id {
-                        if !rule_hits.iter().any(|r| r == rid) {
-                            rule_hits.push(rid.clone());
-                        }
-                    }
-                }
-            }
             tokens.push(SecurityToken {
                 id: inp.id,
                 surface: inp.surface.clone(),
                 span: inp.span,
                 trust: inp.trust,
                 flags,
-                rule_hits,
+                rule_hits: Vec::new(),
             });
+        }
+
+        if !annotations.is_empty() {
+            Self::attach_annotations(&mut tokens, text_len, annotations);
         }
 
         Self {
             tokens,
             text_len,
             max_trust_risk,
+        }
+    }
+
+    fn attach_annotations(
+        tokens: &mut [SecurityToken],
+        text_len: usize,
+        annotations: &[SpanAnnotation],
+    ) {
+        let mut token_order: Vec<_> = (0..tokens.len()).collect();
+        token_order.sort_unstable_by_key(|&index| tokens[index].span.start);
+        let mut annotation_order: Vec<_> = (0..annotations.len()).collect();
+        annotation_order.sort_unstable_by_key(|&index| annotations[index].span.start);
+        let mut pending = annotation_order.into_iter().peekable();
+        let mut active: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut expiry: BinaryHeap<Reverse<(usize, usize)>> = BinaryHeap::new();
+        let mut matches = Vec::new();
+
+        // Retain spans whose ends can still overlap a later token. A second
+        // ordering by start keeps longer, earlier tokens from widening later queries.
+        for index in token_order {
+            let token = &mut tokens[index];
+            while let Some(&ann_index) = pending.peek() {
+                let span = annotations[ann_index].span;
+                if span.start > token.span.end {
+                    break;
+                }
+                pending.next();
+                active.insert((span.start, ann_index));
+                let end = if span.start == span.end {
+                    span.end.saturating_add(1)
+                } else {
+                    span.end
+                };
+                expiry.push(Reverse((end, ann_index)));
+            }
+            while let Some(&Reverse((end, ann_index))) = expiry.peek() {
+                if end > token.span.start {
+                    break;
+                }
+                expiry.pop();
+                active.remove(&(annotations[ann_index].span.start, ann_index));
+            }
+
+            let last = if token.span.end == text_len {
+                (token.span.end, usize::MAX)
+            } else {
+                (token.span.end, 0)
+            };
+            matches.extend(active.range(..last).filter_map(|&(_, ann_index)| {
+                token
+                    .span
+                    .matches_annotation(&annotations[ann_index].span, text_len)
+                    .then_some(ann_index)
+            }));
+            // Keep rule IDs in their original annotation order.
+            matches.sort_unstable();
+            for ann_index in matches.drain(..) {
+                let annotation = &annotations[ann_index];
+                token.flags |= annotation.flags;
+                if let Some(rule_id) = &annotation.rule_id {
+                    if !token.rule_hits.contains(rule_id) {
+                        token.rule_hits.push(rule_id.clone());
+                    }
+                }
+            }
         }
     }
 

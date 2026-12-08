@@ -10,21 +10,21 @@ default = ["tuetoken"]
 tuetoken = ["tp-tokenizer/tuetoken", "dep:tuetoken-core"]
 
 [dependencies]
-tp-ir = { path = "../tp-ir" }
-tp-provenance = { path = "../tp-provenance", default-features = false }
-tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
-tp-unicode = { path = "../tp-unicode" }
-tp-automata = { path = "../tp-automata" }
-tuetoken-core = { path = "../tuetoken-core", optional = true }
+tp-ir = { path = "../tp-ir", version = "0.1.0" }
+tp-provenance = { path = "../tp-provenance", version = "0.1.0", default-features = false }
+tp-tokenizer = { path = "../tp-tokenizer", version = "0.1.0", default-features = false }
+tp-unicode = { path = "../tp-unicode", version = "0.1.0" }
+tp-automata = { path = "../tp-automata", version = "0.1.0" }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yml = "0.0.12"
+serde-saphyr = { version = "0.0.29", default-features = false, features = ["deserialize"] }
 toml = "0.8"
 regex = "1"
 thiserror = "2"
 
 [dev-dependencies]
-tuetoken-core = { path = "../tuetoken-core" }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12" }
 criterion = "0.5"
 
 [[bench]]

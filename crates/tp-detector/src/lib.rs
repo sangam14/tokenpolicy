@@ -12,7 +12,7 @@ pub enum DetectorError {
     Automata(#[from] AutomataError),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DetectorReport {
     pub injection_score: f64,
     pub exfiltration_score: f64,

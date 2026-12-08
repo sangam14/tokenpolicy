@@ -22,6 +22,20 @@ crate.
 - Deprecate public items before removal when practical, and include the
   replacement in the deprecation message and release notes.
 
+## Policy decisions and tool arguments
+
+- All overlapping literal matches participate in policy decisions. Literal
+  sanitization applies the leftmost-longest sanitizing matches before Stage 3.
+- A hard byte or token rejection returns the budget finding and omits token IR.
+  The byte limit is checked on the text after Unicode guards. On a byte
+  rejection, tokenization is skipped and the token count is zero. Warnings
+  continue through evaluation.
+- Tool authorization requires a JSON object. Legacy string-based calls check
+  both the supplied and normalized JSON. Rust applications can parse once with
+  `ToolCall::parse_arguments`, validate the object against the tool's schema,
+  and use `authorize_arguments` or `authorize_tool_arguments` before passing
+  that same object to execution.
+
 ## Crate documentation
 
 Each publishable crate has a `README.md` beside its `Cargo.toml` describing its

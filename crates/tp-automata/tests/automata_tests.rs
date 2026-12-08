@@ -71,3 +71,16 @@ fn matched_spans_and_replacement_spans_align_with_output_text() {
     assert_eq!(p_out, "PREFIX:hello");
     assert_eq!(p_edits, vec![(0, 0, 0, 7)]);
 }
+
+#[test]
+fn policy_reports_all_literal_matches_and_edits_selected_spans() {
+    let automaton = LiteralAutomaton::new_with_overlaps(["pear tree", "pear", "tree"]).unwrap();
+    let text = "pear tree";
+    let hits = automaton.policy_spans(text);
+    assert_eq!(hits, [(0, 0, 9), (1, 0, 4), (2, 5, 9)]);
+
+    let selected = hits.into_iter().filter(|&(index, _, _)| index == 1);
+    let (updated, edits) = LiteralAutomaton::replace_spans_with_edits(text, selected, |_| "apple");
+    assert_eq!(updated, "apple tree");
+    assert_eq!(edits, [(1, 0, 4, 0, 5)]);
+}

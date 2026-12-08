@@ -61,8 +61,9 @@ pub struct CompiledProgram {
 impl CompiledProgram {
     pub fn from_program(program: PolicyProgram) -> Result<Self, VmError> {
         program.validate()?;
-        let literal_auto =
-            LiteralAutomaton::new(program.literal_rules.iter().map(|r| r.pattern.as_str()))?;
+        let literal_auto = LiteralAutomaton::new_with_overlaps(
+            program.literal_rules.iter().map(|r| r.pattern.as_str()),
+        )?;
         let regex_auto =
             RegexAutomaton::new(program.regex_rules.iter().map(|r| r.pattern.as_str()))?;
         let special_auto = LiteralAutomaton::new(&program.restricted_specials)?;
@@ -98,6 +99,7 @@ impl Vm {
         let mut sanitized_s1 = false;
         let mut modified_s2 = false;
         let mut blocked = false;
+        let mut budget_blocked = false;
         let mut warned = false;
         let mut findings = Vec::new();
         let mut annotations = Vec::new();
@@ -106,7 +108,7 @@ impl Vm {
         let mut pc = 0usize;
         let mut steps = 0usize;
 
-        while pc < prog.instructions.len() {
+        'execute: while pc < prog.instructions.len() {
             steps += 1;
             if steps > prog.max_steps {
                 return Err(VmError::StepBudgetExceeded {
@@ -172,6 +174,12 @@ impl Vm {
                         &mut warned,
                         &mut findings,
                     );
+                    if *action == Action::Block && working.len() > *limit {
+                        budget_blocked = true;
+                        last_token_count = None;
+                        cached_ids = None;
+                        break;
+                    }
                     pc += 1;
                 }
                 Instruction::CheckMaxTokens { limit, action } => {
@@ -192,6 +200,10 @@ impl Vm {
                         &mut warned,
                         &mut findings,
                     );
+                    if *action == Action::Block && ids.len() > *limit {
+                        budget_blocked = true;
+                        break;
+                    }
                     pc += 1;
                 }
                 Instruction::CheckSpecialTokens => {
@@ -257,22 +269,30 @@ impl Vm {
                 }
                 Instruction::ReEvaluateIfSanitized => {
                     if modified_s2 && !blocked {
+                        for instr in &prog.instructions {
+                            if let Instruction::CheckMaxBytes { limit, action } = instr {
+                                Self::check_max_bytes(
+                                    3,
+                                    &working,
+                                    *limit,
+                                    *action,
+                                    &mut blocked,
+                                    &mut warned,
+                                    &mut findings,
+                                );
+                                if *action == Action::Block && working.len() > *limit {
+                                    budget_blocked = true;
+                                    last_token_count = None;
+                                    cached_ids = None;
+                                    break 'execute;
+                                }
+                            }
+                        }
                         let re_ids = tokenizer.encode(&working, false)?;
                         last_token_count = Some(re_ids.len());
                         cached_ids = Some(re_ids);
                         for instr in &prog.instructions {
                             match instr {
-                                Instruction::CheckMaxBytes { limit, action } => {
-                                    Self::check_max_bytes(
-                                        3,
-                                        &working,
-                                        *limit,
-                                        *action,
-                                        &mut blocked,
-                                        &mut warned,
-                                        &mut findings,
-                                    );
-                                }
                                 Instruction::CheckMaxTokens { limit, action } => {
                                     let len = cached_ids.as_ref().map(|v| v.len()).unwrap_or(0);
                                     Self::check_max_tokens(
@@ -284,6 +304,10 @@ impl Vm {
                                         &mut warned,
                                         &mut findings,
                                     );
+                                    if *action == Action::Block && len > *limit {
+                                        budget_blocked = true;
+                                        break 'execute;
+                                    }
                                 }
                                 Instruction::CheckSpecialTokens => {
                                     let ids = cached_ids.as_ref().unwrap();
@@ -337,13 +361,20 @@ impl Vm {
             }
         }
 
-        let token_ir = build_security_token_stream(
-            tokenizer,
-            &working,
-            false,
-            working_prov.as_ref(),
-            &annotations,
-        )?;
+        let token_ir = if budget_blocked {
+            SecurityTokenStream {
+                text_len: working.len(),
+                ..Default::default()
+            }
+        } else {
+            build_security_token_stream(
+                tokenizer,
+                &working,
+                false,
+                working_prov.as_ref(),
+                &annotations,
+            )?
+        };
 
         let token_count = match cached_ids.as_ref().map(|v| v.len()).or(last_token_count) {
             Some(n) => n,
@@ -556,7 +587,7 @@ impl Vm {
         annotations: &mut Vec<SpanAnnotation>,
     ) -> bool {
         let prog = &compiled.program;
-        let lit_span_hits = compiled.literal_auto.matched_spans(working);
+        let lit_span_hits = compiled.literal_auto.policy_spans(working);
         if lit_span_hits.is_empty() {
             return false;
         }
@@ -567,12 +598,12 @@ impl Vm {
         let can_lit_sanitize = allow_sanitize && !*blocked && !any_lit_block;
 
         let mut modified = false;
-        let mut seen_indices = Vec::new();
+        let mut seen_indices = vec![false; prog.literal_rules.len()];
         let mut any_sanitize = false;
         for &(idx, s, e) in &lit_span_hits {
             let rule = &prog.literal_rules[idx];
-            if !seen_indices.contains(&idx) {
-                seen_indices.push(idx);
+            if !seen_indices[idx] {
+                seen_indices[idx] = true;
                 match rule.action {
                     Action::Sanitize if can_lit_sanitize => any_sanitize = true,
                     Action::Sanitize | Action::Block => *blocked = true,
@@ -598,22 +629,21 @@ impl Vm {
             }
         }
         if any_sanitize {
-            let (next, edits) = compiled
-                .literal_auto
-                .replace_all_with_edits(working, |idx| {
-                    let rule = &prog.literal_rules[idx];
-                    if rule.action == Action::Sanitize {
-                        rule.replacement.as_deref().unwrap_or("[REDACTED]")
-                    } else {
-                        rule.pattern.as_str()
-                    }
-                });
-            if next != *working {
+            let spans = lit_span_hits
+                .iter()
+                .copied()
+                .filter(|&(idx, _, _)| prog.literal_rules[idx].action == Action::Sanitize);
+            let (next, edits) = LiteralAutomaton::replace_spans_with_edits(working, spans, |idx| {
+                prog.literal_rules[idx]
+                    .replacement
+                    .as_deref()
+                    .unwrap_or("[REDACTED]")
+            });
+            if next == *working {
+                *blocked = true;
+            } else {
                 let shift_edits: Vec<_> = edits
                     .iter()
-                    .filter(|&&(idx, _, _, _, _)| {
-                        prog.literal_rules[idx].action == Action::Sanitize
-                    })
                     .map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne))
                     .collect();
                 remap_annotations_after_edits(annotations, &shift_edits);
@@ -622,13 +652,11 @@ impl Vm {
                 }
                 for (idx, _, _, ns, ne) in edits {
                     let rule = &prog.literal_rules[idx];
-                    if rule.action == Action::Sanitize {
-                        annotations.push(SpanAnnotation {
-                            span: ByteSpan::new(ns, ne),
-                            flags: TokenFlags::PATTERN_MATCHED | TokenFlags::SANITIZED,
-                            rule_id: Some(rule.id.clone()),
-                        });
-                    }
+                    annotations.push(SpanAnnotation {
+                        span: ByteSpan::new(ns, ne),
+                        flags: TokenFlags::PATTERN_MATCHED | TokenFlags::SANITIZED,
+                        rule_id: Some(rule.id.clone()),
+                    });
                 }
                 *working = next;
                 modified = true;

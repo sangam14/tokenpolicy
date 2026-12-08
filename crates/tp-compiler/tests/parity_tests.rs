@@ -96,3 +96,36 @@ fn compiled_vm_matches_policy_engine_across_all_scenarios() {
         );
     }
 }
+
+#[test]
+fn hard_budgets_preserve_decision_parity_without_building_token_ir() {
+    for (max_bytes, max_tokens, has_token_count) in [(Some(1), None, false), (None, Some(1), true)]
+    {
+        let policy = PolicyConfig {
+            max_bytes,
+            max_tokens,
+            ..Default::default()
+        };
+        let tok = TueTokenAdapter::new("mini", TueTokenizer::from_json_bytes(MINI_JSON).unwrap());
+        let program =
+            CompiledProgram::from_program(compile_policy(&policy, tok.special_tokens()).unwrap())
+                .unwrap();
+        let engine = PolicyEngine::new(policy, tok).unwrap();
+        let text = "hello world";
+        let interpreted = engine.evaluate(text).unwrap();
+        let compiled = Vm::execute(&program, engine.tokenizer(), text).unwrap();
+
+        assert_eq!(interpreted.verdict, Verdict::Block);
+        assert_eq!(compiled.verdict, VmVerdict::Block);
+        assert_eq!(interpreted.token_count, compiled.token_count);
+        assert_eq!(interpreted.token_count > 0, has_token_count);
+        assert!(interpreted.token_ir.tokens.is_empty());
+        assert!(compiled.token_ir.tokens.is_empty());
+        assert_eq!(interpreted.token_ir.text_len, text.len());
+        assert_eq!(compiled.token_ir.text_len, text.len());
+        assert_eq!(
+            interpreted.findings[0].rule_id,
+            compiled.findings[0].rule_id
+        );
+    }
+}

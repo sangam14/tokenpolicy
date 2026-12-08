@@ -8,29 +8,28 @@ description = "End-to-end LLM gateway enforcement pipeline for TokenPolicy"
 [features]
 default = []
 http = ["dep:axum", "dep:tokio"]
-pq-tls = ["http", "dep:axum-server", "dep:rustls", "dep:rustls-pemfile"]
+pq-tls = ["http", "dep:axum-server", "dep:rustls"]
 
 [dependencies]
-tp-ir = { path = "../tp-ir" }
-tp-unicode = { path = "../tp-unicode" }
-tp-policy = { path = "../tp-policy", default-features = false }
-tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
-tp-detector = { path = "../tp-detector" }
-tp-template = { path = "../tp-template" }
-tp-capability = { path = "../tp-capability" }
-tp-provenance = { path = "../tp-provenance" }
-tp-telemetry = { path = "../tp-telemetry" }
+tp-ir = { path = "../tp-ir", version = "0.1.0" }
+tp-unicode = { path = "../tp-unicode", version = "0.1.0" }
+tp-policy = { path = "../tp-policy", version = "0.1.0", default-features = false }
+tp-tokenizer = { path = "../tp-tokenizer", version = "0.1.0", default-features = false }
+tp-detector = { path = "../tp-detector", version = "0.1.0" }
+tp-template = { path = "../tp-template", version = "0.1.0" }
+tp-capability = { path = "../tp-capability", version = "0.1.0" }
+tp-provenance = { path = "../tp-provenance", version = "0.1.0" }
+tp-telemetry = { path = "../tp-telemetry", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 axum = { version = "0.8", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"], optional = true }
 axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"], optional = true }
-rustls-pemfile = { version = "2", optional = true }
 
 [dev-dependencies]
-tuetoken-core = { path = "../tuetoken-core" }
-tp-tokenizer = { path = "../tp-tokenizer" }
+tuetoken-core = { path = "../tuetoken-core", version = "0.1.12" }
+tp-tokenizer = { path = "../tp-tokenizer", version = "0.1.0" }
 serde_json = "1"
 tower = { version = "0.5", features = ["util"] }
 rcgen = "0.13"

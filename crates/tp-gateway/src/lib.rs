@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
 use tp_capability::{
-    CapabilityDecision, CapabilityError, CapabilityGuard, CapabilityPolicy, ToolCall,
+    CapabilityDecision, CapabilityError, CapabilityGuard, CapabilityPolicy, ToolArguments, ToolCall,
 };
 use tp_detector::{Detector, DetectorError, DetectorReport};
 use tp_ir::SecurityTokenStream;
@@ -131,7 +131,13 @@ impl<T: Tokenizer> Gateway<T> {
         }
 
         let mut policy_result = self.engine.evaluate(&req.user_prompt)?;
-        let detector_report = self.detector.analyze(&req.user_prompt);
+        let detector_report = if policy_result.verdict == Verdict::Block
+            && policy_result.token_ir.tokens.is_empty()
+        {
+            DetectorReport::default()
+        } else {
+            self.detector.analyze(&req.user_prompt)
+        };
 
         let detector_blocked = self
             .detector_block_threshold
@@ -152,37 +158,52 @@ impl<T: Tokenizer> Gateway<T> {
                 segments.push((Role::System, system_prompt, Some(TrustLevel::System)));
             }
             segments.push((Role::User, effective_user, Some(TrustLevel::User)));
-            let rendered = self.template.render(&segments)?;
-            let ir = build_security_token_stream(
-                self.engine.tokenizer(),
-                &rendered.text,
-                true,
-                Some(&rendered.provenance),
-                &[],
-            )?;
-            rendered_token_ir = Some(ir);
-            if self.engine.policy().block_cross_boundary_tokens {
-                let cross_cnt = rendered_token_ir
-                    .as_ref()
-                    .map(|s| s.cross_boundary_tokens().len())
-                    .unwrap_or(0);
-                if cross_cnt > 0 {
+            match self.template.render(&segments) {
+                Ok(rendered) => {
+                    let ir = build_security_token_stream(
+                        self.engine.tokenizer(),
+                        &rendered.text,
+                        true,
+                        Some(&rendered.provenance),
+                        &[],
+                    )?;
+                    rendered_token_ir = Some(ir);
+                    if self.engine.policy().block_cross_boundary_tokens {
+                        let cross_cnt = rendered_token_ir
+                            .as_ref()
+                            .map(|s| s.cross_boundary_tokens().len())
+                            .unwrap_or(0);
+                        if cross_cnt > 0 {
+                            allowed = false;
+                            policy_result.verdict = Verdict::Block;
+                            policy_result.sanitized_text = None;
+                            policy_result.findings.push(Finding {
+                                stage: 3,
+                                rule_id: "boundary.cross_trust".into(),
+                                action: Action::Block,
+                                message: format!(
+                                    "Detected {cross_cnt} rendered token(s) crossing trust boundaries"
+                                ),
+                            });
+                        } else {
+                            rendered_prompt = Some(rendered.text);
+                        }
+                    } else {
+                        rendered_prompt = Some(rendered.text);
+                    }
+                }
+                Err(error @ TemplateError::DelimiterInjection { .. }) => {
                     allowed = false;
                     policy_result.verdict = Verdict::Block;
                     policy_result.sanitized_text = None;
                     policy_result.findings.push(Finding {
                         stage: 3,
-                        rule_id: "boundary.cross_trust".into(),
+                        rule_id: "template.delimiter".into(),
                         action: Action::Block,
-                        message: format!(
-                            "Detected {cross_cnt} rendered token(s) crossing trust boundaries"
-                        ),
+                        message: error.to_string(),
                     });
-                } else {
-                    rendered_prompt = Some(rendered.text);
                 }
-            } else {
-                rendered_prompt = Some(rendered.text);
+                Err(error) => return Err(error.into()),
             }
         }
 
@@ -216,6 +237,17 @@ impl<T: Tokenizer> Gateway<T> {
 
     pub fn authorize_tool(&self, call: &ToolCall, caller_trust: TrustLevel) -> CapabilityDecision {
         self.capability.authorize(call, caller_trust)
+    }
+
+    /// Authorize the parsed, schema-validated arguments the application will execute.
+    pub fn authorize_tool_arguments(
+        &self,
+        tool: &str,
+        arguments: &ToolArguments,
+        caller_trust: TrustLevel,
+    ) -> CapabilityDecision {
+        self.capability
+            .authorize_arguments(tool, arguments, caller_trust)
     }
 
     pub fn telemetry(&self) -> &TelemetrySink {

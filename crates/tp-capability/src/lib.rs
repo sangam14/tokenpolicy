@@ -2,8 +2,11 @@
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use thiserror::Error;
 use tp_provenance::TrustLevel;
+
+pub type ToolArguments = Map<String, Value>;
 
 #[derive(Debug, Error)]
 pub enum CapabilityError {
@@ -34,6 +37,12 @@ pub struct CapabilityPolicy {
 pub struct ToolCall {
     pub tool: String,
     pub arguments_json: String,
+}
+
+impl ToolCall {
+    pub fn parse_arguments(&self) -> Result<ToolArguments, serde_json::Error> {
+        serde_json::from_str(&self.arguments_json)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,12 +80,43 @@ impl CapabilityGuard {
     /// Authorize using trust derived by the application, never from untrusted
     /// tool-call JSON.
     pub fn authorize(&self, call: &ToolCall, caller_trust: TrustLevel) -> CapabilityDecision {
-        let Some((rule, regexes)) = self.compiled.iter().find(|(r, _)| r.tool == call.tool) else {
+        let Ok(arguments) = call.parse_arguments() else {
+            return CapabilityDecision::Deny {
+                reason: "tool arguments must be a valid JSON object".into(),
+            };
+        };
+        self.authorize_arguments_inner(
+            &call.tool,
+            &arguments,
+            caller_trust,
+            Some(&call.arguments_json),
+        )
+    }
+
+    /// Check the parsed, schema-validated arguments the application will execute.
+    /// Caller trust must come from verified application context.
+    pub fn authorize_arguments(
+        &self,
+        tool: &str,
+        arguments: &ToolArguments,
+        caller_trust: TrustLevel,
+    ) -> CapabilityDecision {
+        self.authorize_arguments_inner(tool, arguments, caller_trust, None)
+    }
+
+    fn authorize_arguments_inner(
+        &self,
+        tool: &str,
+        arguments: &ToolArguments,
+        caller_trust: TrustLevel,
+        raw_json: Option<&str>,
+    ) -> CapabilityDecision {
+        let Some((rule, regexes)) = self.compiled.iter().find(|(r, _)| r.tool == tool) else {
             return if self.default_allow {
                 CapabilityDecision::Allow
             } else {
                 CapabilityDecision::Deny {
-                    reason: format!("tool '{}' is not in capability allowlist", call.tool),
+                    reason: format!("tool '{}' is not in capability allowlist", tool),
                 }
             };
         };
@@ -85,16 +125,23 @@ impl CapabilityGuard {
             return CapabilityDecision::Deny {
                 reason: format!(
                     "caller trust {:?} insufficient for tool '{}' (requires {:?})",
-                    caller_trust, call.tool, rule.min_trust
+                    caller_trust, tool, rule.min_trust
                 ),
             };
         }
 
-        for re in regexes {
-            if re.is_match(&call.arguments_json) {
+        if !regexes.is_empty() {
+            let Ok(canonical) = serde_json::to_string(arguments) else {
                 return CapabilityDecision::Deny {
-                    reason: format!("arguments for '{}' matched denied pattern", call.tool),
+                    reason: "tool arguments could not be serialized".into(),
                 };
+            };
+            for regex in regexes {
+                if regex.is_match(&canonical) || raw_json.is_some_and(|raw| regex.is_match(raw)) {
+                    return CapabilityDecision::Deny {
+                        reason: format!("arguments for '{tool}' matched denied pattern"),
+                    };
+                }
             }
         }
 

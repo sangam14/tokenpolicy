@@ -43,3 +43,29 @@ fn enforces_trust_level_and_denied_argument_patterns() {
     );
     assert_eq!(d3, CapabilityDecision::Allow);
 }
+
+#[test]
+fn accepts_parsed_objects_and_denies_other_argument_shapes() {
+    let guard = CapabilityGuard::new(CapabilityPolicy {
+        default_allow: true,
+        rules: Vec::new(),
+    })
+    .unwrap();
+    let mut call = ToolCall {
+        tool: "read_docs".into(),
+        arguments_json: r#"{"document":"guide"}"#.into(),
+    };
+    let arguments = call.parse_arguments().unwrap();
+    assert_eq!(
+        guard.authorize_arguments(&call.tool, &arguments, TrustLevel::User),
+        CapabilityDecision::Allow
+    );
+
+    for json in ["[]", "null", "{"] {
+        call.arguments_json = json.into();
+        assert!(matches!(
+            guard.authorize(&call, TrustLevel::User),
+            CapabilityDecision::Deny { .. }
+        ));
+    }
+}

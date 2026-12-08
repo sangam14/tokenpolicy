@@ -6,9 +6,9 @@ license = "MIT"
 description = "Prompt-injection, exfiltration, and obfuscation detector for TokenPolicy"
 
 [dependencies]
-tp-automata = { path = "../tp-automata" }
-tp-inference = { path = "../tp-inference" }
-tp-unicode = { path = "../tp-unicode" }
+tp-automata = { path = "../tp-automata", version = "0.1.0" }
+tp-inference = { path = "../tp-inference", version = "0.1.0" }
+tp-unicode = { path = "../tp-unicode", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 

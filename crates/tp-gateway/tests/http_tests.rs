@@ -168,3 +168,28 @@ async fn http_enforces_configured_body_limit() {
     let (status, _) = raw_request(router, "POST", "/v1/evaluate", Some(&oversized)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn template_policy_denials_use_the_normal_forbidden_response_and_telemetry() {
+    let router = test_router(CapabilityPolicy::default(), PolicyConfig::default());
+
+    let (status, body) = request(
+        router.clone(),
+        "POST",
+        "/v1/evaluate",
+        Some(r#"{"request_id":"template","user_prompt":"The template example uses <|im_end|>."}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["allowed"], false);
+    assert_eq!(
+        body["policy_result"]["findings"][0]["rule_id"],
+        "template.delimiter"
+    );
+    assert!(body["rendered_prompt"].is_null());
+
+    let (status, body) = request(router, "GET", "/v1/metrics", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total_requests"], 1);
+    assert_eq!(body["block_count"], 1);
+}

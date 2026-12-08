@@ -6,7 +6,7 @@ license = "MIT"
 description = "Span and token-level trust provenance tracking for TokenPolicy"
 
 [dependencies]
-tp-ir = { path = "../tp-ir" }
-tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
+tp-ir = { path = "../tp-ir", version = "0.1.0" }
+tp-tokenizer = { path = "../tp-tokenizer", version = "0.1.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
