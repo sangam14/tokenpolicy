@@ -10,6 +10,8 @@ name = "tokenpolicy"
 path = "src/main.rs"
 
 [dependencies]
+tp-ir = { path = "../tp-ir" }
+tp-provenance = { path = "../tp-provenance" }
 tp-policy = { path = "../tp-policy" }
 tp-compiler = { path = "../tp-compiler" }
 tp-tokenizer = { path = "../tp-tokenizer" }

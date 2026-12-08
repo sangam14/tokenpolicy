@@ -24,6 +24,7 @@ fn vm_executes_guards_sanitize_and_stage3_reevaluation() {
     let prog = PolicyProgram {
         name: "vm-test".into(),
         max_steps: 32,
+        block_cross_boundary_tokens: false,
         instructions: vec![
             Instruction::RunGuards(GuardConfig {
                 zero_width: Action::Sanitize,
@@ -64,6 +65,7 @@ fn vm_enforces_step_budget() {
     let prog = PolicyProgram {
         name: "tight-steps".into(),
         max_steps: 1,
+        block_cross_boundary_tokens: false,
         instructions: vec![
             Instruction::RunGuards(GuardConfig::default()),
             Instruction::CheckMaxBytes {

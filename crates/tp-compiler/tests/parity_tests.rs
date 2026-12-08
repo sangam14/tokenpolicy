@@ -76,5 +76,9 @@ fn compiled_vm_matches_policy_engine_across_all_scenarios() {
             eng_res.token_count, vm_res.token_count,
             "token_count mismatch for input {input:?}"
         );
+        assert_eq!(
+            eng_res.token_ir, vm_res.token_ir,
+            "token_ir mismatch for input {input:?}"
+        );
     }
 }

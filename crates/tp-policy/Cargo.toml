@@ -10,6 +10,8 @@ default = ["tuetoken"]
 tuetoken = ["tp-tokenizer/tuetoken", "dep:tuetoken-core"]
 
 [dependencies]
+tp-ir = { path = "../tp-ir" }
+tp-provenance = { path = "../tp-provenance", default-features = false }
 tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
 tp-unicode = { path = "../tp-unicode" }
 tp-automata = { path = "../tp-automata" }

@@ -495,7 +495,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tp-compiler",
+ "tp-ir",
  "tp-policy",
+ "tp-provenance",
  "tp-tokenizer",
  "tp-unicode",
  "tuetoken-core",
@@ -535,6 +537,7 @@ dependencies = [
  "thiserror",
  "tp-capability",
  "tp-detector",
+ "tp-ir",
  "tp-policy",
  "tp-provenance",
  "tp-telemetry",
@@ -570,6 +573,8 @@ dependencies = [
  "thiserror",
  "toml",
  "tp-automata",
+ "tp-ir",
+ "tp-provenance",
  "tp-tokenizer",
  "tp-unicode",
  "tuetoken-core",
@@ -581,6 +586,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror",
+ "tp-ir",
  "tp-tokenizer",
 ]
 
@@ -625,6 +631,7 @@ dependencies = [
  "thiserror",
  "tp-automata",
  "tp-ir",
+ "tp-provenance",
  "tp-tokenizer",
  "tp-unicode",
 ]

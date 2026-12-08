@@ -46,6 +46,7 @@ pub struct GuardFinding {
     pub kind: GuardKind,
     pub action: Action,
     pub count: usize,
+    pub spans: Vec<(usize, usize)>,
     pub message: String,
 }
 
@@ -86,80 +87,107 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
+fn record_char_guard(
+    ch: char,
+    action: Action,
+    out: &mut String,
+    modified: &mut bool,
+    blocked: &mut bool,
+    count: &mut usize,
+    spans: &mut Vec<(usize, usize)>,
+) {
+    *count += 1;
+    let pos = out.len();
+    match action {
+        Action::Sanitize => {
+            *modified = true;
+            if spans.last().copied() != Some((pos, pos)) {
+                spans.push((pos, pos));
+            }
+        }
+        Action::Block => {
+            *blocked = true;
+            out.push(ch);
+            spans.push((pos, out.len()));
+        }
+        Action::Warn => {
+            out.push(ch);
+            spans.push((pos, out.len()));
+        }
+        Action::Allow => {
+            out.push(ch);
+        }
+    }
+}
+
 pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
     let mut out = String::with_capacity(input.len());
     let mut modified = false;
     let mut blocked = false;
 
     let mut zw_count = 0usize;
+    let mut zw_spans = Vec::new();
     let mut bidi_count = 0usize;
+    let mut bidi_spans = Vec::new();
     let mut ctrl_count = 0usize;
+    let mut ctrl_spans = Vec::new();
     let mut comb_excess = 0usize;
+    let mut comb_spans = Vec::new();
     let mut combining_run = 0usize;
 
     for ch in input.chars() {
         if is_zero_width(ch) {
-            zw_count += 1;
-            match cfg.zero_width {
-                Action::Sanitize => {
-                    modified = true;
-                    continue;
-                }
-                Action::Block => {
-                    blocked = true;
-                }
-                Action::Allow | Action::Warn => {}
-            }
-            out.push(ch);
+            record_char_guard(
+                ch,
+                cfg.zero_width,
+                &mut out,
+                &mut modified,
+                &mut blocked,
+                &mut zw_count,
+                &mut zw_spans,
+            );
             continue;
         }
 
         if is_bidi_override(ch) {
-            bidi_count += 1;
-            match cfg.bidi_override {
-                Action::Sanitize => {
-                    modified = true;
-                    continue;
-                }
-                Action::Block => {
-                    blocked = true;
-                }
-                Action::Allow | Action::Warn => {}
-            }
-            out.push(ch);
+            record_char_guard(
+                ch,
+                cfg.bidi_override,
+                &mut out,
+                &mut modified,
+                &mut blocked,
+                &mut bidi_count,
+                &mut bidi_spans,
+            );
             continue;
         }
 
         if is_disallowed_control(ch) {
-            ctrl_count += 1;
-            match cfg.control_chars {
-                Action::Sanitize => {
-                    modified = true;
-                    continue;
-                }
-                Action::Block => {
-                    blocked = true;
-                }
-                Action::Allow | Action::Warn => {}
-            }
-            out.push(ch);
+            record_char_guard(
+                ch,
+                cfg.control_chars,
+                &mut out,
+                &mut modified,
+                &mut blocked,
+                &mut ctrl_count,
+                &mut ctrl_spans,
+            );
             continue;
         }
 
         if is_combining_mark(ch) {
             combining_run += 1;
             if combining_run > cfg.max_combining_marks {
-                comb_excess += 1;
-                match cfg.excessive_combining {
-                    Action::Sanitize => {
-                        modified = true;
-                        continue;
-                    }
-                    Action::Block => {
-                        blocked = true;
-                    }
-                    Action::Allow | Action::Warn => {}
-                }
+                record_char_guard(
+                    ch,
+                    cfg.excessive_combining,
+                    &mut out,
+                    &mut modified,
+                    &mut blocked,
+                    &mut comb_excess,
+                    &mut comb_spans,
+                );
+                continue;
             }
             out.push(ch);
             continue;
@@ -170,39 +198,45 @@ pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
     }
 
     let mut findings = Vec::new();
-    let mut push_finding = |kind: GuardKind, action: Action, count: usize, label: &str| {
-        if count > 0 && action != Action::Allow {
-            findings.push(GuardFinding {
-                kind,
-                action,
-                count,
-                message: format!("Detected {count} {label}"),
-            });
-        }
-    };
+    let mut push_finding =
+        |kind: GuardKind, action: Action, count: usize, spans: Vec<(usize, usize)>, label: &str| {
+            if count > 0 && action != Action::Allow {
+                findings.push(GuardFinding {
+                    kind,
+                    action,
+                    count,
+                    spans,
+                    message: format!("Detected {count} {label}"),
+                });
+            }
+        };
 
     push_finding(
         GuardKind::ZeroWidth,
         cfg.zero_width,
         zw_count,
+        zw_spans,
         "zero-width/invisible character(s)",
     );
     push_finding(
         GuardKind::BidiOverride,
         cfg.bidi_override,
         bidi_count,
+        bidi_spans,
         "bidirectional override character(s)",
     );
     push_finding(
         GuardKind::ControlChar,
         cfg.control_chars,
         ctrl_count,
+        ctrl_spans,
         "disallowed control character(s)",
     );
     push_finding(
         GuardKind::ExcessiveCombining,
         cfg.excessive_combining,
         comb_excess,
+        comb_spans,
         "excessive combining mark(s)",
     );
 

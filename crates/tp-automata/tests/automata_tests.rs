@@ -36,3 +36,22 @@ fn invalid_regex_returns_error() {
     let err = RegexAutomaton::new(["ok", "[unclosed"]).unwrap_err();
     assert!(matches!(err, AutomataError::InvalidRegex { index: 1, .. }));
 }
+
+#[test]
+fn matched_spans_and_replacement_spans_align_with_output_text() {
+    let lit = LiteralAutomaton::new(["SECRET", "TOKEN"]).unwrap();
+    let spans = lit.matched_spans("a SECRET b TOKEN");
+    assert_eq!(spans, vec![(0, 2, 8), (1, 11, 16)]);
+
+    let (replaced, rep_spans) = lit.replace_all_with_spans("a SECRET b TOKEN", |idx| {
+        if idx == 0 { "[REDACTED]" } else { "" }
+    });
+    assert_eq!(replaced, "a [REDACTED] b ");
+    assert_eq!(rep_spans, vec![(0, 2, 12), (1, 15, 15)]);
+
+    let re = RegexAutomaton::new([r"\b\d{3}-\d{4}\b"]).unwrap();
+    assert_eq!(re.matched_spans("call 123-4567!"), vec![(0, 5, 13)]);
+    let (re_out, re_spans) = re.replace_index_with_spans("call 123-4567 and 999-0000", 0, "[NUM]");
+    assert_eq!(re_out, "call [NUM] and [NUM]");
+    assert_eq!(re_spans, vec![(5, 10), (15, 20)]);
+}

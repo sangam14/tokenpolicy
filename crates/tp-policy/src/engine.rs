@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 use tp_automata::{AutomataError, LiteralAutomaton, RegexAutomaton};
+use tp_ir::{
+    remap_annotations_after_edits, ByteSpan, SecurityTokenStream, SpanAnnotation, TokenFlags,
+};
+use tp_provenance::{build_security_token_stream, ProvenanceMap};
 use tp_tokenizer::Tokenizer;
 use tp_unicode::{run_guards, Action, GuardKind};
 
@@ -20,6 +24,7 @@ pub struct EvaluationResult {
     pub token_count: usize,
     pub byte_count: usize,
     pub findings: Vec<Finding>,
+    pub token_ir: SecurityTokenStream,
 }
 
 pub struct PolicyEngine<T: Tokenizer> {
@@ -67,7 +72,9 @@ impl<T: Tokenizer> PolicyEngine<T> {
             tokenizer
                 .special_tokens()
                 .iter()
-                .filter(|st| !st.is_empty() && !policy.special_tokens.allowed.iter().any(|a| a == *st))
+                .filter(|st| {
+                    !st.is_empty() && !policy.special_tokens.allowed.iter().any(|a| a == *st)
+                })
                 .cloned()
                 .collect()
         };
@@ -94,7 +101,16 @@ impl<T: Tokenizer> PolicyEngine<T> {
     }
 
     pub fn evaluate(&self, input: &str) -> Result<EvaluationResult, PolicyError> {
+        self.evaluate_with_provenance(input, None)
+    }
+
+    pub fn evaluate_with_provenance(
+        &self,
+        input: &str,
+        provenance: Option<&ProvenanceMap>,
+    ) -> Result<EvaluationResult, PolicyError> {
         let mut findings = Vec::new();
+        let mut annotations = Vec::new();
         let mut blocked = false;
         let mut warned = false;
 
@@ -115,27 +131,70 @@ impl<T: Tokenizer> PolicyEngine<T> {
                 GuardKind::ControlChar => "control_char",
                 GuardKind::ExcessiveCombining => "excessive_combining",
             };
+            let rule_id = format!("guard.{suffix}");
+            let mut flags = TokenFlags::UNICODE_OBFUSCATED;
+            if gf.action == Action::Sanitize {
+                flags.insert(TokenFlags::SANITIZED);
+            }
+            for &(s, e) in &gf.spans {
+                annotations.push(SpanAnnotation {
+                    span: ByteSpan::new(s, e),
+                    flags,
+                    rule_id: Some(rule_id.clone()),
+                });
+            }
             findings.push(Finding {
                 stage: 1,
-                rule_id: format!("guard.{suffix}"),
+                rule_id,
                 action: gf.action,
                 message: gf.message,
             });
         }
 
         // Stage 2: Budgets, special tokens, and multi-pattern automata rules.
-        let (mut token_count, modified_s2, s2_blocked, s2_warned) =
-            self.run_checks(2, true, &mut working, &mut findings)?;
+        let (mut token_count, modified_s2, s2_blocked, s2_warned) = self.run_checks(
+            2,
+            true,
+            &mut working,
+            &mut findings,
+            &mut annotations,
+        )?;
         blocked |= s2_blocked;
         warned |= s2_warned;
 
         // Stage 3: Post-sanitization re-evaluation (bounded to one pass).
         if modified_s2 && !blocked {
-            let (re_tokens, _modified_s3, s3_blocked, s3_warned) =
-                self.run_checks(3, false, &mut working, &mut findings)?;
+            let (re_tokens, _modified_s3, s3_blocked, s3_warned) = self.run_checks(
+                3,
+                false,
+                &mut working,
+                &mut findings,
+                &mut annotations,
+            )?;
             token_count = re_tokens;
             blocked |= s3_blocked;
             warned |= s3_warned;
+        }
+
+        let token_ir = build_security_token_stream(
+            &self.tokenizer,
+            &working,
+            false,
+            provenance,
+            &annotations,
+        )?;
+
+        if self.policy.block_cross_boundary_tokens && !token_ir.cross_boundary_tokens().is_empty() {
+            blocked = true;
+            findings.push(Finding {
+                stage: 3,
+                rule_id: "boundary.cross_trust".into(),
+                action: Action::Block,
+                message: format!(
+                    "Detected {} token(s) crossing trust boundaries",
+                    token_ir.cross_boundary_tokens().len()
+                ),
+            });
         }
 
         let any_sanitized = sanitized_s1 || modified_s2;
@@ -159,6 +218,7 @@ impl<T: Tokenizer> PolicyEngine<T> {
             token_count,
             byte_count: working.len(),
             findings,
+            token_ir,
         })
     }
 
@@ -168,6 +228,7 @@ impl<T: Tokenizer> PolicyEngine<T> {
         allow_sanitize: bool,
         working: &mut String,
         findings: &mut Vec<Finding>,
+        annotations: &mut Vec<SpanAnnotation>,
     ) -> Result<(usize, bool, bool, bool), PolicyError> {
         let mut modified = false;
         let mut blocked = false;
@@ -213,12 +274,14 @@ impl<T: Tokenizer> PolicyEngine<T> {
 
         let st_policy = &self.policy.special_tokens;
         if st_policy.action != Action::Allow {
-            let mut hit_tokens: Vec<String> = self
-                .special_auto
-                .matched_indices(working)
-                .into_iter()
-                .map(|i| self.restricted_specials[i].clone())
-                .collect();
+            let span_hits = self.special_auto.matched_spans(working);
+            let mut hit_tokens: Vec<String> = Vec::new();
+            for &(idx, _, _) in &span_hits {
+                let label = &self.restricted_specials[idx];
+                if !hit_tokens.iter().any(|h| h == label) {
+                    hit_tokens.push(label.clone());
+                }
+            }
 
             for &id in &ids {
                 if self.tokenizer.is_special_token(id) {
@@ -237,9 +300,20 @@ impl<T: Tokenizer> PolicyEngine<T> {
 
             if !hit_tokens.is_empty() {
                 match st_policy.action {
-                    Action::Sanitize if allow_sanitize => {
-                        let stripped = self.special_auto.strip_all(working);
+                    Action::Sanitize if allow_sanitize && !blocked => {
+                        let (stripped, edits) =
+                            self.special_auto.replace_all_with_edits(working, |_| "");
                         if stripped != *working {
+                            let shift_edits: Vec<_> =
+                                edits.iter().map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne)).collect();
+                            remap_annotations_after_edits(annotations, &shift_edits);
+                            for (_, _, _, ns, ne) in edits {
+                                annotations.push(SpanAnnotation {
+                                    span: ByteSpan::new(ns, ne),
+                                    flags: TokenFlags::SPECIAL | TokenFlags::SANITIZED,
+                                    rule_id: Some("special_tokens".into()),
+                                });
+                            }
                             *working = stripped;
                             modified = true;
                         } else {
@@ -248,9 +322,23 @@ impl<T: Tokenizer> PolicyEngine<T> {
                     }
                     Action::Sanitize | Action::Block => {
                         blocked = true;
+                        for (_, s, e) in span_hits {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags: TokenFlags::SPECIAL | TokenFlags::PATTERN_MATCHED,
+                                rule_id: Some("special_tokens".into()),
+                            });
+                        }
                     }
                     Action::Warn => {
                         warned = true;
+                        for (_, s, e) in span_hits {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags: TokenFlags::SPECIAL | TokenFlags::PATTERN_MATCHED,
+                                rule_id: Some("special_tokens".into()),
+                            });
+                        }
                     }
                     Action::Allow => {}
                 }
@@ -264,35 +352,40 @@ impl<T: Tokenizer> PolicyEngine<T> {
         }
 
         // Literal rules via AhoCorasick automaton.
-        let lit_hits = self.literal_auto.matched_indices(working);
-        if !lit_hits.is_empty() {
+        let lit_span_hits = self.literal_auto.matched_spans(working);
+        if !lit_span_hits.is_empty() {
+            let mut seen_indices = Vec::new();
             let mut any_lit_sanitize = false;
-            for &idx in &lit_hits {
+            for &(idx, s, e) in &lit_span_hits {
                 let rule = &self.literal_rules[idx];
-                match rule.action {
-                    Action::Sanitize if allow_sanitize => {
-                        any_lit_sanitize = true;
+                if !seen_indices.contains(&idx) {
+                    seen_indices.push(idx);
+                    match rule.action {
+                        Action::Sanitize if allow_sanitize && !blocked => any_lit_sanitize = true,
+                        Action::Sanitize | Action::Block => blocked = true,
+                        Action::Warn => warned = true,
+                        Action::Allow => {}
                     }
-                    Action::Sanitize | Action::Block => {
-                        blocked = true;
-                    }
-                    Action::Warn => {
-                        warned = true;
-                    }
-                    Action::Allow => {}
+                    findings.push(Finding {
+                        stage,
+                        rule_id: rule.id.clone(),
+                        action: rule.action,
+                        message: rule
+                            .description
+                            .clone()
+                            .unwrap_or_else(|| format!("Matched rule '{}'", rule.id)),
+                    });
                 }
-                findings.push(Finding {
-                    stage,
-                    rule_id: rule.id.clone(),
-                    action: rule.action,
-                    message: rule
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| format!("Matched rule '{}'", rule.id)),
-                });
+                if rule.action != Action::Sanitize || !allow_sanitize || blocked {
+                    annotations.push(SpanAnnotation {
+                        span: ByteSpan::new(s, e),
+                        flags: TokenFlags::PATTERN_MATCHED,
+                        rule_id: Some(rule.id.clone()),
+                    });
+                }
             }
             if any_lit_sanitize {
-                let next = self.literal_auto.replace_all_with(working, |idx| {
+                let (next, edits) = self.literal_auto.replace_all_with_edits(working, |idx| {
                     let rule = &self.literal_rules[idx];
                     if rule.action == Action::Sanitize {
                         rule.replacement.as_deref().unwrap_or("[REDACTED]")
@@ -301,6 +394,22 @@ impl<T: Tokenizer> PolicyEngine<T> {
                     }
                 });
                 if next != *working {
+                    let shift_edits: Vec<_> = edits
+                        .iter()
+                        .filter(|&&(idx, _, _, _, _)| self.literal_rules[idx].action == Action::Sanitize)
+                        .map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne))
+                        .collect();
+                    remap_annotations_after_edits(annotations, &shift_edits);
+                    for (idx, _, _, ns, ne) in edits {
+                        let rule = &self.literal_rules[idx];
+                        if rule.action == Action::Sanitize {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(ns, ne),
+                                flags: TokenFlags::PATTERN_MATCHED | TokenFlags::SANITIZED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
+                    }
                     *working = next;
                     modified = true;
                 }
@@ -312,19 +421,45 @@ impl<T: Tokenizer> PolicyEngine<T> {
         for idx in regex_hits {
             let rule = &self.regex_rules[idx];
             match rule.action {
-                Action::Sanitize if allow_sanitize => {
+                Action::Sanitize if allow_sanitize && !blocked => {
                     let repl = rule.replacement.as_deref().unwrap_or("[REDACTED]");
-                    let next = self.regex_auto.replace_index(working, idx, repl);
+                    let (next, edits) = self.regex_auto.replace_index_with_edits(working, idx, repl);
                     if next != *working {
+                        remap_annotations_after_edits(annotations, &edits);
+                        for (_, _, ns, ne) in edits {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(ns, ne),
+                                flags: TokenFlags::PATTERN_MATCHED | TokenFlags::SANITIZED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
                         *working = next;
                         modified = true;
                     }
                 }
                 Action::Sanitize | Action::Block => {
                     blocked = true;
+                    for (pat_idx, s, e) in self.regex_auto.matched_spans(working) {
+                        if pat_idx == idx {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags: TokenFlags::PATTERN_MATCHED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
+                    }
                 }
                 Action::Warn => {
                     warned = true;
+                    for (pat_idx, s, e) in self.regex_auto.matched_spans(working) {
+                        if pat_idx == idx {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags: TokenFlags::PATTERN_MATCHED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
+                    }
                 }
                 Action::Allow => {}
             }

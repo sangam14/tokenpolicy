@@ -3,7 +3,11 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tp_automata::{AutomataError, LiteralAutomaton, RegexAutomaton};
-use tp_ir::{Instruction, IrError, PolicyProgram};
+use tp_ir::{
+    remap_annotations_after_edits, ByteSpan, Instruction, IrError, PolicyProgram,
+    SecurityTokenStream, SpanAnnotation, TokenFlags,
+};
+use tp_provenance::{build_security_token_stream, ProvenanceMap};
 use tp_tokenizer::{Tokenizer, TokenizerError};
 use tp_unicode::{run_guards, Action, GuardKind};
 
@@ -44,6 +48,7 @@ pub struct VmResult {
     pub byte_count: usize,
     pub steps_executed: usize,
     pub findings: Vec<VmFinding>,
+    pub token_ir: SecurityTokenStream,
 }
 
 pub struct CompiledProgram {
@@ -78,6 +83,15 @@ impl Vm {
         tokenizer: &T,
         input: &str,
     ) -> Result<VmResult, VmError> {
+        Self::execute_with_provenance(compiled, tokenizer, input, None)
+    }
+
+    pub fn execute_with_provenance<T: Tokenizer>(
+        compiled: &CompiledProgram,
+        tokenizer: &T,
+        input: &str,
+        provenance: Option<&ProvenanceMap>,
+    ) -> Result<VmResult, VmError> {
         let prog = &compiled.program;
         let mut working = input.to_string();
         let mut sanitized_s1 = false;
@@ -85,6 +99,7 @@ impl Vm {
         let mut blocked = false;
         let mut warned = false;
         let mut findings = Vec::new();
+        let mut annotations = Vec::new();
         let mut cached_ids: Option<Vec<u32>> = None;
         let mut last_token_count: Option<usize> = None;
         let mut pc = 0usize;
@@ -120,9 +135,21 @@ impl Vm {
                             GuardKind::ControlChar => "control_char",
                             GuardKind::ExcessiveCombining => "excessive_combining",
                         };
+                        let rule_id = format!("guard.{suffix}");
+                        let mut flags = TokenFlags::UNICODE_OBFUSCATED;
+                        if gf.action == Action::Sanitize {
+                            flags.insert(TokenFlags::SANITIZED);
+                        }
+                        for &(s, e) in &gf.spans {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags,
+                                rule_id: Some(rule_id.clone()),
+                            });
+                        }
                         findings.push(VmFinding {
                             stage: 1,
-                            rule_id: format!("guard.{suffix}"),
+                            rule_id,
                             action: gf.action,
                             message: gf.message,
                         });
@@ -171,6 +198,7 @@ impl Vm {
                         &mut blocked,
                         &mut warned,
                         &mut findings,
+                        &mut annotations,
                     ) {
                         modified_s2 = true;
                         cached_ids = None;
@@ -186,6 +214,7 @@ impl Vm {
                         &mut blocked,
                         &mut warned,
                         &mut findings,
+                        &mut annotations,
                     ) {
                         modified_s2 = true;
                         cached_ids = None;
@@ -201,6 +230,7 @@ impl Vm {
                         &mut blocked,
                         &mut warned,
                         &mut findings,
+                        &mut annotations,
                     ) {
                         modified_s2 = true;
                         cached_ids = None;
@@ -249,6 +279,7 @@ impl Vm {
                                         &mut blocked,
                                         &mut warned,
                                         &mut findings,
+                                        &mut annotations,
                                     );
                                 }
                                 Instruction::MatchLiteralSet => {
@@ -260,6 +291,7 @@ impl Vm {
                                         &mut blocked,
                                         &mut warned,
                                         &mut findings,
+                                        &mut annotations,
                                     );
                                 }
                                 Instruction::MatchRegexSet => {
@@ -271,6 +303,7 @@ impl Vm {
                                         &mut blocked,
                                         &mut warned,
                                         &mut findings,
+                                        &mut annotations,
                                     );
                                 }
                                 _ => {}
@@ -283,10 +316,26 @@ impl Vm {
             }
         }
 
+        let token_ir =
+            build_security_token_stream(tokenizer, &working, false, provenance, &annotations)?;
+
         let token_count = match cached_ids.as_ref().map(|v| v.len()).or(last_token_count) {
             Some(n) => n,
-            None => tokenizer.encode(&working, false)?.len(),
+            None => token_ir.tokens.len(),
         };
+
+        if prog.block_cross_boundary_tokens && !token_ir.cross_boundary_tokens().is_empty() {
+            blocked = true;
+            findings.push(VmFinding {
+                stage: 3,
+                rule_id: "boundary.cross_trust".into(),
+                action: Action::Block,
+                message: format!(
+                    "Detected {} token(s) crossing trust boundaries",
+                    token_ir.cross_boundary_tokens().len()
+                ),
+            });
+        }
 
         let any_sanitized = sanitized_s1 || modified_s2;
         let verdict = if blocked {
@@ -310,6 +359,7 @@ impl Vm {
             byte_count: working.len(),
             steps_executed: steps,
             findings,
+            token_ir,
         })
     }
 
@@ -373,18 +423,21 @@ impl Vm {
         blocked: &mut bool,
         warned: &mut bool,
         findings: &mut Vec<VmFinding>,
+        annotations: &mut Vec<SpanAnnotation>,
     ) -> bool {
         let prog = &compiled.program;
         if prog.special_tokens_action == Action::Allow {
             return false;
         }
         let mut modified = false;
-        let mut hit_tokens: Vec<String> = compiled
-            .special_auto
-            .matched_indices(working)
-            .into_iter()
-            .map(|i| prog.restricted_specials[i].clone())
-            .collect();
+        let span_hits = compiled.special_auto.matched_spans(working);
+        let mut hit_tokens: Vec<String> = Vec::new();
+        for &(idx, _, _) in &span_hits {
+            let label = &prog.restricted_specials[idx];
+            if !hit_tokens.iter().any(|h| h == label) {
+                hit_tokens.push(label.clone());
+            }
+        }
 
         for &id in ids {
             if tokenizer.is_special_token(id) {
@@ -403,8 +456,19 @@ impl Vm {
         if !hit_tokens.is_empty() {
             match prog.special_tokens_action {
                 Action::Sanitize if allow_sanitize => {
-                    let stripped = compiled.special_auto.strip_all(working);
+                    let (stripped, edits) =
+                        compiled.special_auto.replace_all_with_edits(working, |_| "");
                     if stripped != *working {
+                        let shift_edits: Vec<_> =
+                            edits.iter().map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne)).collect();
+                        remap_annotations_after_edits(annotations, &shift_edits);
+                        for (_, _, _, ns, ne) in edits {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(ns, ne),
+                                flags: TokenFlags::SPECIAL | TokenFlags::SANITIZED,
+                                rule_id: Some("special_tokens".into()),
+                            });
+                        }
                         *working = stripped;
                         modified = true;
                     } else {
@@ -413,9 +477,23 @@ impl Vm {
                 }
                 Action::Sanitize | Action::Block => {
                     *blocked = true;
+                    for (_, s, e) in span_hits {
+                        annotations.push(SpanAnnotation {
+                            span: ByteSpan::new(s, e),
+                            flags: TokenFlags::SPECIAL | TokenFlags::PATTERN_MATCHED,
+                            rule_id: Some("special_tokens".into()),
+                        });
+                    }
                 }
                 Action::Warn => {
                     *warned = true;
+                    for (_, s, e) in span_hits {
+                        annotations.push(SpanAnnotation {
+                            span: ByteSpan::new(s, e),
+                            flags: TokenFlags::SPECIAL | TokenFlags::PATTERN_MATCHED,
+                            rule_id: Some("special_tokens".into()),
+                        });
+                    }
                 }
                 Action::Allow => {}
             }
@@ -429,6 +507,7 @@ impl Vm {
         modified
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn match_literals(
         stage: u8,
         allow_sanitize: bool,
@@ -437,34 +516,46 @@ impl Vm {
         blocked: &mut bool,
         warned: &mut bool,
         findings: &mut Vec<VmFinding>,
+        annotations: &mut Vec<SpanAnnotation>,
     ) -> bool {
         let prog = &compiled.program;
-        let lit_hits = compiled.literal_auto.matched_indices(working);
-        if lit_hits.is_empty() {
+        let lit_span_hits = compiled.literal_auto.matched_spans(working);
+        if lit_span_hits.is_empty() {
             return false;
         }
         let mut modified = false;
+        let mut seen_indices = Vec::new();
         let mut any_sanitize = false;
-        for &idx in &lit_hits {
+        for &(idx, s, e) in &lit_span_hits {
             let rule = &prog.literal_rules[idx];
-            match rule.action {
-                Action::Sanitize if allow_sanitize => any_sanitize = true,
-                Action::Sanitize | Action::Block => *blocked = true,
-                Action::Warn => *warned = true,
-                Action::Allow => {}
+            if !seen_indices.contains(&idx) {
+                seen_indices.push(idx);
+                match rule.action {
+                    Action::Sanitize if allow_sanitize => any_sanitize = true,
+                    Action::Sanitize | Action::Block => *blocked = true,
+                    Action::Warn => *warned = true,
+                    Action::Allow => {}
+                }
+                findings.push(FindingOrVm {
+                    stage,
+                    rule_id: rule.id.clone(),
+                    action: rule.action,
+                    message: rule
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| format!("Matched rule '{}'", rule.id)),
+                }.into());
             }
-            findings.push(VmFinding {
-                stage,
-                rule_id: rule.id.clone(),
-                action: rule.action,
-                message: rule
-                    .description
-                    .clone()
-                    .unwrap_or_else(|| format!("Matched rule '{}'", rule.id)),
-            });
+            if rule.action != Action::Sanitize || !allow_sanitize {
+                annotations.push(SpanAnnotation {
+                    span: ByteSpan::new(s, e),
+                    flags: TokenFlags::PATTERN_MATCHED,
+                    rule_id: Some(rule.id.clone()),
+                });
+            }
         }
         if any_sanitize {
-            let next = compiled.literal_auto.replace_all_with(working, |idx| {
+            let (next, edits) = compiled.literal_auto.replace_all_with_edits(working, |idx| {
                 let rule = &prog.literal_rules[idx];
                 if rule.action == Action::Sanitize {
                     rule.replacement.as_deref().unwrap_or("[REDACTED]")
@@ -473,6 +564,22 @@ impl Vm {
                 }
             });
             if next != *working {
+                let shift_edits: Vec<_> = edits
+                    .iter()
+                    .filter(|&&(idx, _, _, _, _)| prog.literal_rules[idx].action == Action::Sanitize)
+                    .map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne))
+                    .collect();
+                remap_annotations_after_edits(annotations, &shift_edits);
+                for (idx, _, _, ns, ne) in edits {
+                    let rule = &prog.literal_rules[idx];
+                    if rule.action == Action::Sanitize {
+                        annotations.push(SpanAnnotation {
+                            span: ByteSpan::new(ns, ne),
+                            flags: TokenFlags::PATTERN_MATCHED | TokenFlags::SANITIZED,
+                            rule_id: Some(rule.id.clone()),
+                        });
+                    }
+                }
                 *working = next;
                 modified = true;
             }
@@ -480,6 +587,7 @@ impl Vm {
         modified
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn match_regexes(
         stage: u8,
         allow_sanitize: bool,
@@ -488,6 +596,7 @@ impl Vm {
         blocked: &mut bool,
         warned: &mut bool,
         findings: &mut Vec<VmFinding>,
+        annotations: &mut Vec<SpanAnnotation>,
     ) -> bool {
         let prog = &compiled.program;
         let hits = compiled.regex_auto.matched_indices(working);
@@ -497,14 +606,44 @@ impl Vm {
             match rule.action {
                 Action::Sanitize if allow_sanitize => {
                     let repl = rule.replacement.as_deref().unwrap_or("[REDACTED]");
-                    let next = compiled.regex_auto.replace_index(working, idx, repl);
+                    let (next, edits) = compiled.regex_auto.replace_index_with_edits(working, idx, repl);
                     if next != *working {
+                        remap_annotations_after_edits(annotations, &edits);
+                        for (_, _, ns, ne) in edits {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(ns, ne),
+                                flags: TokenFlags::PATTERN_MATCHED | TokenFlags::SANITIZED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
                         *working = next;
                         modified = true;
                     }
                 }
-                Action::Sanitize | Action::Block => *blocked = true,
-                Action::Warn => *warned = true,
+                Action::Sanitize | Action::Block => {
+                    *blocked = true;
+                    for (pat_idx, s, e) in compiled.regex_auto.matched_spans(working) {
+                        if pat_idx == idx {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags: TokenFlags::PATTERN_MATCHED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
+                    }
+                }
+                Action::Warn => {
+                    *warned = true;
+                    for (pat_idx, s, e) in compiled.regex_auto.matched_spans(working) {
+                        if pat_idx == idx {
+                            annotations.push(SpanAnnotation {
+                                span: ByteSpan::new(s, e),
+                                flags: TokenFlags::PATTERN_MATCHED,
+                                rule_id: Some(rule.id.clone()),
+                            });
+                        }
+                    }
+                }
                 Action::Allow => {}
             }
             findings.push(VmFinding {
@@ -518,5 +657,23 @@ impl Vm {
             });
         }
         modified
+    }
+}
+
+struct FindingOrVm {
+    stage: u8,
+    rule_id: String,
+    action: Action,
+    message: String,
+}
+
+impl From<FindingOrVm> for VmFinding {
+    fn from(v: FindingOrVm) -> Self {
+        VmFinding {
+            stage: v.stage,
+            rule_id: v.rule_id,
+            action: v.action,
+            message: v.message,
+        }
     }
 }

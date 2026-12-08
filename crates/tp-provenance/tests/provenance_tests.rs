@@ -31,6 +31,8 @@ fn trust_ordering_and_token_provenance_mapping() {
 
     assert_eq!(map.trust_for_range(0, 4), Some(TrustLevel::System));
     assert_eq!(map.trust_for_range(2, 6), Some(TrustLevel::User)); // lowest trust wins on overlap
+    assert!(!map.crosses_trust_boundary(0, 4));
+    assert!(map.crosses_trust_boundary(2, 6));
 
     let toks = map.token_trusts(&OffsetMockTok, "sys:hello", false).unwrap();
     assert_eq!(toks.len(), 9);

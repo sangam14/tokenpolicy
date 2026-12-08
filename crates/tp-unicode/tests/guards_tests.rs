@@ -14,6 +14,18 @@ fn strips_zero_width_chars_when_sanitize() {
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.findings[0].kind, GuardKind::ZeroWidth);
     assert_eq!(report.findings[0].count, 2);
+    assert_eq!(report.findings[0].spans, vec![(2, 2), (4, 4)]);
+}
+
+#[test]
+fn block_guard_reports_byte_spans_in_output_text() {
+    let cfg = GuardConfig {
+        bidi_override: Action::Block,
+        ..Default::default()
+    };
+    let report = run_guards("hi \u{202E}x", &cfg);
+    assert!(report.blocked);
+    assert_eq!(report.findings[0].spans, vec![(3, 6)]);
 }
 
 #[test]

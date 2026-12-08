@@ -46,6 +46,10 @@ fn gateway_enforces_policy_template_capability_and_telemetry() {
         .unwrap();
     assert!(ok.allowed);
     assert!(ok.rendered_prompt.unwrap().contains("<|im_start|>user\nhello"));
+    let r_ir = ok.rendered_token_ir.as_ref().expect("rendered token IR");
+    assert!(!r_ir.tokens.is_empty());
+    assert!(r_ir.tokens.iter().any(|t| t.trust == TrustLevel::System));
+    assert!(r_ir.tokens.iter().any(|t| t.trust == TrustLevel::User));
 
     let blocked = gw
         .handle_prompt(&GatewayRequest {
@@ -56,6 +60,8 @@ fn gateway_enforces_policy_template_capability_and_telemetry() {
         })
         .unwrap();
     assert!(!blocked.allowed);
+    assert!(blocked.rendered_token_ir.is_none());
+    assert!(!blocked.policy_result.token_ir.tokens.is_empty());
 
     assert_eq!(
         gw.authorize_tool(&ToolCall {

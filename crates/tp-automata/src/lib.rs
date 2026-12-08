@@ -1,7 +1,7 @@
 //! `tp-automata` — Multi-pattern Aho-Corasick and RegexSet automata for TokenPolicy.
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
-use regex::{NoExpand, Regex, RegexSet};
+use regex::{Regex, RegexSet};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -71,26 +71,71 @@ impl LiteralAutomaton {
         out
     }
 
-    /// Single-pass leftmost-longest replacement using `replacer(pattern_index)`.
-    pub fn replace_all_with<'a, F>(&self, text: &str, mut replacer: F) -> String
+    /// Return `(pattern_index, start, end)` for every leftmost-longest match in `text`.
+    pub fn matched_spans(&self, text: &str) -> Vec<(usize, usize, usize)> {
+        let Some(ref ac) = self.ac else {
+            return Vec::new();
+        };
+        ac.find_iter(text)
+            .map(|m| (m.pattern().as_usize(), m.start(), m.end()))
+            .collect()
+    }
+
+    /// Single-pass leftmost-longest replacement returning `(new_text, Vec<(pattern_index, old_start, old_end, new_start, new_end)>)`.
+    pub fn replace_all_with_edits<'a, F>(
+        &self,
+        text: &str,
+        mut replacer: F,
+    ) -> (String, Vec<(usize, usize, usize, usize, usize)>)
     where
         F: FnMut(usize) -> &'a str,
     {
         let Some(ref ac) = self.ac else {
-            return text.to_string();
+            return (text.to_string(), Vec::new());
         };
         let mut out = String::with_capacity(text.len());
+        let mut edits = Vec::new();
         let mut last = 0usize;
         for m in ac.find_iter(text) {
             out.push_str(&text[last..m.start()]);
-            out.push_str(replacer(m.pattern().as_usize()));
+            let pat_idx = m.pattern().as_usize();
+            let rep = replacer(pat_idx);
+            let new_start = out.len();
+            out.push_str(rep);
+            let new_end = out.len();
+            edits.push((pat_idx, m.start(), m.end(), new_start, new_end));
             last = m.end();
         }
         if last == 0 {
-            return text.to_string();
+            return (text.to_string(), Vec::new());
         }
         out.push_str(&text[last..]);
-        out
+        (out, edits)
+    }
+
+    /// Single-pass leftmost-longest replacement returning `(new_text, Vec<(pattern_index, new_start, new_end)>)`.
+    pub fn replace_all_with_spans<'a, F>(
+        &self,
+        text: &str,
+        replacer: F,
+    ) -> (String, Vec<(usize, usize, usize)>)
+    where
+        F: FnMut(usize) -> &'a str,
+    {
+        let (out, edits) = self.replace_all_with_edits(text, replacer);
+        let spans = edits
+            .into_iter()
+            .map(|(pat, _, _, ns, ne)| (pat, ns, ne))
+            .collect();
+        (out, spans)
+    }
+
+    /// Single-pass leftmost-longest replacement using `replacer(pattern_index)`.
+    pub fn replace_all_with<'a, F>(&self, text: &str, replacer: F) -> String
+    where
+        F: FnMut(usize) -> &'a str,
+    {
+        self.replace_all_with_spans(text, replacer).0
     }
 
     /// Single-pass leftmost-longest removal of all matched literals.
@@ -147,10 +192,58 @@ impl RegexAutomaton {
         set.matches(text).into_iter().collect()
     }
 
+    /// Return `(pattern_index, start, end)` for every match across all matching patterns.
+    pub fn matched_spans(&self, text: &str) -> Vec<(usize, usize, usize)> {
+        let mut spans = Vec::new();
+        for idx in self.matched_indices(text) {
+            for m in self.regexes[idx].find_iter(text) {
+                spans.push((idx, m.start(), m.end()));
+            }
+        }
+        spans
+    }
+
+    /// Replace all matches of pattern `idx` with `replacement` treated literally,
+    /// returning `(new_text, Vec<(old_start, old_end, new_start, new_end)>)`.
+    pub fn replace_index_with_edits(
+        &self,
+        text: &str,
+        idx: usize,
+        replacement: &str,
+    ) -> (String, Vec<(usize, usize, usize, usize)>) {
+        let mut out = String::with_capacity(text.len());
+        let mut edits = Vec::new();
+        let mut last = 0usize;
+        for m in self.regexes[idx].find_iter(text) {
+            out.push_str(&text[last..m.start()]);
+            let new_start = out.len();
+            out.push_str(replacement);
+            let new_end = out.len();
+            edits.push((m.start(), m.end(), new_start, new_end));
+            last = m.end();
+        }
+        if last == 0 {
+            return (text.to_string(), Vec::new());
+        }
+        out.push_str(&text[last..]);
+        (out, edits)
+    }
+
+    /// Replace all matches of pattern `idx` with `replacement` treated literally,
+    /// returning `(new_text, Vec<(new_start, new_end)>)`.
+    pub fn replace_index_with_spans(
+        &self,
+        text: &str,
+        idx: usize,
+        replacement: &str,
+    ) -> (String, Vec<(usize, usize)>) {
+        let (out, edits) = self.replace_index_with_edits(text, idx, replacement);
+        let spans = edits.into_iter().map(|(_, _, ns, ne)| (ns, ne)).collect();
+        (out, spans)
+    }
+
     /// Replace all matches of pattern `idx` with `replacement` treated literally (`NoExpand`).
     pub fn replace_index(&self, text: &str, idx: usize, replacement: &str) -> String {
-        self.regexes[idx]
-            .replace_all(text, NoExpand(replacement))
-            .into_owned()
+        self.replace_index_with_spans(text, idx, replacement).0
     }
 }

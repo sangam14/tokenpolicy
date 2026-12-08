@@ -1,6 +1,6 @@
 # TokenPolicy Architecture
 
-**TokenPolicy** is a pure-Rust, tokenizer-aware security and policy engine for LLM inputs, templates, and tool capabilities. It embeds a pure-Rust MIT-licensed fork of `tuetoken` (`tuetoken-core`) behind a backend-agnostic `Tokenizer` trait (`tp-tokenizer`), with `pyo3`, `pyo3-ffi`, and `pyo3-build-config` explicitly banned in [deny.toml](file:///Users/apple/tokenpolicy/deny.toml).
+**TokenPolicy** is a pure-Rust, tokenizer-aware security and policy engine for LLM inputs, templates, and tool capabilities. **Its central innovation is Security-aware Token IR (`SecurityTokenStream`)**: instead of bare integer token IDs (`Vec<u32>`), TokenPolicy emits every token paired with its UTF-8 byte span, `TrustLevel` provenance, security bitflags (`SPECIAL`, `UNICODE_OBFUSCATED`, `PATTERN_MATCHED`, `SANITIZED`, `CROSSES_TRUST_BOUNDARY`), and matched rule/guard attributions. It embeds a pure-Rust MIT-licensed fork of `tuetoken` (`tuetoken-core`) behind a backend-agnostic `Tokenizer` trait (`tp-tokenizer`), with `pyo3`, `pyo3-ffi`, and `pyo3-build-config` explicitly banned in [deny.toml](file:///Users/apple/tokenpolicy/deny.toml).
 
 ## 1. Crate Dependency Architecture (16-Crate Acyclic DAG)
 
@@ -9,105 +9,62 @@ Every arrow below reflects an actual dependency in `crates/*/Cargo.toml`. Dashed
 ```mermaid
 flowchart TB
     subgraph Surface["Surface & Enforcement"]
-        CLI["tp-cli (tokenpolicy binary)"]
-        GW["tp-gateway (end-to-end request/tool pipeline)"]
+        CLI["tp-cli (check, inspect, compile; --ir)"]
+        GW["tp-gateway (prompt, rendered IR, tool pipeline)"]
     end
 
     subgraph PolicyExec["Policy Core, Compiler & VM"]
         COMP["tp-compiler (PolicyConfig -> PolicyProgram)"]
-        POL["tp-policy (config loader & 3-stage PolicyEngine)"]
-        VM["tp-vm (bounded-step bytecode VM)"]
-        IR["tp-ir (PolicyProgram & Instruction IR)"]
+        POL["tp-policy (3-stage PolicyEngine -> SecurityTokenStream)"]
+        VM["tp-vm (bounded-step VM -> SecurityTokenStream)"]
+        IR["tp-ir (SecurityTokenStream & PolicyProgram IR)"]
     end
 
     subgraph TrustDetect["Trust, Templates, Detection & Telemetry"]
         TMPL["tp-template (ChatML & delimiter guard)"]
         CAP["tp-capability (tool trust & arg guards)"]
-        PROV["tp-provenance (span & token trust tags)"]
+        PROV["tp-provenance (ProvenanceMap & Token IR builder)"]
         DET["tp-detector (injection/exfil risk report)"]
         INF["tp-inference (entropy & linear scorer)"]
         TEL["tp-telemetry (atomic counters & audit events)"]
     end
 
     subgraph Core["Core Primitives & Tokenization"]
-        UNI["tp-unicode (Stage 1 Unicode/obfuscation guards)"]
-        AUTO["tp-automata (AhoCorasick & RegexSet)"]
-        TOK["tp-tokenizer (Tokenizer trait & adapter)"]
+        UNI["tp-unicode (Stage 1 guards + byte spans)"]
+        AUTO["tp-automata (AhoCorasick & RegexSet + byte spans)"]
+        TOK["tp-tokenizer (Tokenizer trait & offsets)"]
         TUE["tuetoken-core (pure-Rust BPE, MIT)"]
     end
 
-    CLI --> POL
-    CLI --> COMP
-    CLI --> TOK
-    CLI --> UNI
-    CLI --> TUE
-
-    GW --> POL
-    GW --> TOK
-    GW --> DET
-    GW --> TMPL
-    GW --> CAP
-    GW --> PROV
-    GW --> TEL
-
-    COMP --> IR
-    COMP --> POL
-    COMP --> UNI
-    COMP --> AUTO
-
-    VM --> IR
-    VM --> AUTO
-    VM --> TOK
-    VM --> UNI
-
-    IR --> UNI
-
-    POL --> TOK
-    POL --> UNI
-    POL --> AUTO
+    CLI --> IR & PROV & POL & COMP & TOK & UNI & TUE
+    GW --> IR & POL & TOK & DET & TMPL & CAP & PROV & TEL
+    COMP --> IR & POL & UNI & AUTO
+    VM --> IR & PROV & AUTO & TOK & UNI
+    POL --> IR & PROV & TOK & UNI & AUTO
     POL -.->|tuetoken feature| TUE
-
-    TMPL --> PROV
-    TMPL --> AUTO
+    IR --> UNI
+    TMPL --> PROV & AUTO
     CAP --> PROV
-    PROV --> TOK
-
-    DET --> AUTO
-    DET --> INF
-    DET --> UNI
-
+    PROV --> IR & TOK
+    DET --> AUTO & INF & UNI
     TOK -.->|tuetoken feature| TUE
 ```
 
-## 2. End-to-End Request & Tool-Call Flow (`tp-gateway`)
+## 2. Security-Aware Token IR Flow (`tp-gateway` & `tp-policy`)
 
 ```mermaid
 flowchart LR
-    REQ["User / System Prompt"] --> POL["tp-policy (Stages 1-3)"]
-    REQ --> DET["tp-detector (Signatures + Score)"]
-    POL -->|Blocked or Score >= Threshold| DENY["Reject + Record AuditEvent"]
-    POL -->|Allow / Warn / Sanitize| TMPL["tp-template (Delimiter Guard + ProvenanceMap)"]
+    REQ["User Prompt"] --> S1["Stage 1: tp-unicode (working text + guard spans)"]
+    S1 --> S2["Stage 2/3: tp-automata + budgets (working text + edit-remapped spans)"]
+    S2 --> IR1["policy_result.token_ir (SecurityTokenStream)"]
+    REQ --> DET["tp-detector (Risk Score)"]
+    IR1 -->|Allowed| TMPL["tp-template (ChatML + ProvenanceMap)"]
     DET --> TMPL
-    TMPL -->|Delimiter Injection| DENY
-    TMPL -->|Safe Prompt| OUT["RenderedPrompt + TelemetrySink"]
-
-    CALL["ToolCall (tool, args, TrustLevel)"] --> CAP["tp-capability (Trust & Arg Regex Check)"]
-    CAP -->|Allow / Deny| TOOL["Authorize or Block Tool Execution"]
-```
-
-## 3. 3-Stage Policy Evaluation Pipeline (`tp-policy` & `tp-vm`)
-
-```mermaid
-flowchart TD
-    IN["Input Text"] --> S1["Stage 1: tp-unicode guards (zero-width, bidi, control, combining)"]
-    S1 -->|Guard Action = Block| BLK["Verdict::Block (sanitized_text = None)"]
-    S1 -->|Warn / Sanitize / Allow| S2["Stage 2: Budgets, Special Tokens, LiteralAutomaton, RegexAutomaton"]
-    S2 -->|Any Block rule/budget| BLK
-    S2 -->|Modified by Sanitize?| CHK{Text modified in Stage 2?}
-    CHK -->|No| DONE["Verdict::Allow / Warn / Sanitize"]
-    CHK -->|Yes| S3["Stage 3: Bounded Re-Evaluation (re-tokenize & re-check budgets/rules)"]
-    S3 -->|Over budget or remaining violation| BLK
-    S3 -->|Clean| SAN["Verdict::Sanitize (sanitized_text = Some)"]
+    TMPL -->|Safe| IR2["rendered_token_ir (add_special_tokens=true + CROSSES_TRUST_BOUNDARY check)"]
+    IR1 -->|Blocked| DENY["Reject + AuditEvent"]
+    TMPL -->|DelimiterInjection| DENY
+    IR2 -->|Cross-Boundary Blocked| DENY
+    IR2 -->|Clean| OUT["RenderedPrompt + SecurityTokenStream"]
 ```
 
 ## Layer & Crate Responsibilities
@@ -115,36 +72,27 @@ flowchart TD
 ### 1. Core Primitives & Tokenization
 - **`tuetoken-core`** (`crates/tuetoken-core`): Pure-Rust BPE engine forked from `tuetoken-org/tuetoken` (`MIT`, `Copyright (c) 2026 Vadim Borisov`). Exposes `TueTokenizer` (`from_file`, `from_json_bytes`, `encode`, `encode_ordinary`, `encode_with_offsets`, `decode`, `count_tokens`, `iter_vocab`, `token_bytes`, `special_tokens`, `is_special_token`) with zero `pyo3` dependencies.
 - **`tp-tokenizer`** (`crates/tp-tokenizer`): Backend-agnostic `Tokenizer` trait (`encode`, `encode_with_offsets`, `decode`, `count_tokens`, `vocab`, `special_tokens`, `is_special_token`) + optional `TueTokenAdapter` (`tuetoken` feature).
-- **`tp-unicode`** (`crates/tp-unicode`): Stage 1 Unicode/obfuscation scanner & sanitizer (`zero_width`, `bidi_override`, `control_chars`, `excessive_combining`) and shared `Action` / `GuardConfig` types.
-- **`tp-automata`** (`crates/tp-automata`): Single-pass `LiteralAutomaton` (`aho-corasick` leftmost-longest) and `RegexAutomaton` (`RegexSet` matcher + `NoExpand` literal replacement).
+- **`tp-unicode`** (`crates/tp-unicode`): Stage 1 Unicode/obfuscation scanner & sanitizer reporting working-text byte spans/edit points (`GuardFinding.spans`).
+- **`tp-automata`** (`crates/tp-automata`): Single-pass `LiteralAutomaton` (`aho-corasick`) and `RegexAutomaton` (`RegexSet`) with `matched_spans` and `replace_*_with_edits` span tracking.
 
-### 2. Policy Core, Compiler & VM
-- **`tp-policy`** (`crates/tp-policy`): JSON/YAML/TOML `PolicyConfig` loader, opt-in `builtin_rules()`, and 3-stage `PolicyEngine`.
-- **`tp-ir`** (`crates/tp-ir`): Typed `PolicyProgram`, `Instruction` set, and `validate()` checking jump bounds, step budgets (`max_steps > 0`), and budget actions.
+### 2. Security-Aware Token IR, Compiler & VM
+- **`tp-ir`** (`crates/tp-ir`): Houses both **Security-aware Token IR** (`TrustLevel`, `ByteSpan`, `TokenFlags`, `SpanAnnotation`, `SecurityToken`, `SecurityTokenStream`, `remap_annotations_after_edits`) and **Policy Program IR** (`PolicyProgram`, `Instruction`, `validate()`).
+- **`tp-provenance`** (`crates/tp-provenance`): `ProvenanceMap`, `crosses_trust_boundary`, and shared `build_security_token_stream` combining tokenizer offsets, provenance trust, and span annotations.
+- **`tp-policy`** (`crates/tp-policy`): JSON/YAML/TOML `PolicyConfig` loader, opt-in `builtin_rules()`, and 3-stage `PolicyEngine` (`evaluate` / `evaluate_with_provenance`) emitting `EvaluationResult.token_ir` and enforcing `block_cross_boundary_tokens`.
 - **`tp-compiler`** (`crates/tp-compiler`): Compiles `PolicyConfig` + tokenizer special tokens into validated `tp-ir::PolicyProgram`.
-- **`tp-vm`** (`crates/tp-vm`): Deterministic bounded-step bytecode VM (`CompiledProgram`, `Vm::execute`) enforcing `max_steps` with parity against `PolicyEngine`.
+- **`tp-vm`** (`crates/tp-vm`): Deterministic bounded-step bytecode VM (`CompiledProgram`, `Vm::execute_with_provenance`) producing `VmResult.token_ir` with parity against `PolicyEngine`.
 
-### 3. Trust, Templates, Detection & Telemetry
-- **`tp-provenance`** (`crates/tp-provenance`): `TrustLevel` (`System > Developer > User > Retrieved > ToolOutput`), `SpanTag`, `ProvenanceMap`, and `token_trusts` mapping byte offsets to token-level trust.
+### 3. Trust, Templates, Detection, Telemetry & Surface
 - **`tp-template`** (`crates/tp-template`): ChatML `TemplateBuilder` tagging each span in `ProvenanceMap` and blocking delimiter injection in untrusted spans.
 - **`tp-capability`** (`crates/tp-capability`): `CapabilityGuard` enforcing per-tool allowlists, minimum `TrustLevel`, and denied argument regexes.
-- **`tp-inference`** (`crates/tp-inference`): `TextFeatures` (byte entropy, non-ASCII ratio, invisible-char count, uppercase ratio) and `LinearScorer`.
-- **`tp-detector`** (`crates/tp-detector`): Combines `tp-automata` injection/exfiltration signatures with `tp-unicode` guards and `tp-inference` risk scores.
-- **`tp-telemetry`** (`crates/tp-telemetry`): Thread-safe `TelemetrySink` with atomic verdict/token counters and `AuditEvent` history.
-
-### 4. Surface & Enforcement
-- **`tp-gateway`** (`crates/tp-gateway`): `Gateway` orchestrating `PolicyEngine`, `Detector`, `TemplateBuilder`, `CapabilityGuard`, and `TelemetrySink`.
-- **`tp-cli`** (`crates/tp-cli`): `tokenpolicy` CLI (`check`, `inspect`, `compile`) with human-readable and `--json` output and exit codes `0` (allow/warn/sanitize), `1` (block), `2` (error).
-
-## Repository Assets & Assurance
-- **`policies/`**: Curated YAML policy packs (`structural/`, `injection/`, `unicode/`, `exfiltration/`, `capability/`).
-- **`models/manifests/`**: Model manifest inventory (`mini_bpe_manifest.json`).
-- **`datasets/`**: Offline evaluation corpora (`benign/`, `adversarial/`, `multilingual/`).
-- **`verification/`**: Kani proof harness (`verification/kani/proofs.rs`) and Verus Stage 3 invariant spec (`verification/verus/stage3_invariants.rs`).
-- **`fuzz/` & `benches/` & `examples/`**: Fuzz targets (`fuzz_tokenizer_load`, `fuzz_guards`), benchmark entry point, and CLI example.
+- **`tp-inference`** (`crates/tp-inference`): `TextFeatures` and `LinearScorer`.
+- **`tp-detector`** (`crates/tp-detector`): Multi-signal injection/exfiltration/obfuscation detector.
+- **`tp-telemetry`** (`crates/tp-telemetry`): Atomic verdict/token counters and `AuditEvent` history.
+- **`tp-gateway`** (`crates/tp-gateway`): `Gateway` producing both `policy_result.token_ir` and `rendered_token_ir` while enforcing `CROSSES_TRUST_BOUNDARY` and capability checks.
+- **`tp-cli`** (`crates/tp-cli`): `tokenpolicy` CLI (`check`, `inspect`, `compile`, with `--ir` support for emitting `SecurityTokenStream`).
 
 ## Core Security Invariants
 1. **No PyO3 / `libpython`:** Enforced via [deny.toml](file:///Users/apple/tokenpolicy/deny.toml) and `cargo tree`.
-2. **Sanitization Re-Verification:** Any Stage 2 `Sanitize` mutation MUST be re-tokenized and re-checked in Stage 3 before returning `Verdict::Sanitize`; `sanitized_text` is always `None` when `Verdict::Block`.
-3. **Fail-Closed Parsing:** Malformed `tokenizer.json` (sparse IDs, missing ByteLevel byte tokens, invalid UTF-8) and invalid policy/budget configs return `Err(...)`, never panicking or failing open.
-4. **Canonical BPE Parity:** Non-monotonic BPE merge tables and >64-byte chunks fall back cleanly to `bpe::merge_canonical`.
+2. **Sanitization Re-Verification:** Any Stage 2 `Sanitize` mutation MUST be re-tokenized and re-checked in Stage 3; `sanitized_text` is always `None` when `Verdict::Block`.
+3. **Token IR Attribution Parity:** Zero-length sanitized edits attach deterministically (`tok.start <= pos < tok.end`, or trailing token at EOF), and multi-rule replacement spans are remapped accurately across sequential Stage 2 edits.
+4. **Trust-Boundary Protection:** Tokens spanning multiple `TrustLevel` segments are flagged `CROSSES_TRUST_BOUNDARY` and blocked when `block_cross_boundary_tokens` is enabled.

@@ -109,3 +109,56 @@ fn compile_outputs_valid_ir_program_json() {
     assert!(v["instructions"].is_array());
     assert!(!v["restricted_specials"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn check_and_inspect_with_ir_flag_emit_security_token_stream() {
+    let chk = Command::new(BIN)
+        .args([
+            "check",
+            "--tokenizer",
+            TOKENIZER,
+            "--policy",
+            POLICY,
+            "--input",
+            "hi SECRET_TOKEN",
+            "--ir",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(chk.status.code(), Some(0));
+    let cv: Value = serde_json::from_slice(&chk.stdout).unwrap();
+    let ir_tokens = cv["token_ir"]["tokens"].as_array().unwrap();
+    assert!(!ir_tokens.is_empty());
+    assert!(ir_tokens.iter().any(|t| {
+        t["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == "SANITIZED")
+    }));
+
+    let insp = Command::new(BIN)
+        .args([
+            "inspect",
+            "--tokenizer",
+            TOKENIZER,
+            "--input",
+            "hi\u{200B}hello",
+            "--ir",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(insp.status.code(), Some(0));
+    let iv: Value = serde_json::from_slice(&insp.stdout).unwrap();
+    let tok_ir = iv["token_ir"]["tokens"].as_array().unwrap();
+    assert!(!tok_ir.is_empty());
+    assert!(tok_ir.iter().any(|t| {
+        t["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == "UNICODE_OBFUSCATED")
+    }));
+}

@@ -93,6 +93,7 @@ pub fn compile_policy(
     let prog = PolicyProgram {
         name: cfg.name.clone(),
         max_steps,
+        block_cross_boundary_tokens: cfg.block_cross_boundary_tokens,
         instructions,
         literal_rules,
         regex_rules,

@@ -1,6 +1,8 @@
+use tp_ir::TokenFlags;
 use tp_policy::engine::PolicyEngine;
 use tp_policy::policy::{Action, GuardConfig, PolicyConfig, Rule, SpecialTokenPolicy, Verdict};
 use tp_policy::tokenizer::{Tokenizer, TokenizerError, TueTokenAdapter};
+use tp_provenance::{ProvenanceMap, TrustLevel};
 use tuetoken_core::TueTokenizer;
 
 const MINI_JSON: &[u8] = include_bytes!("../../tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json");
@@ -201,4 +203,71 @@ fn special_tokens_sanitize_strips_longest_first() {
     let res = engine.evaluate("hi <|im_start|>!").unwrap();
     assert_eq!(res.verdict, Verdict::Sanitize);
     assert_eq!(res.sanitized_text.as_deref(), Some("hi !"));
+}
+
+#[test]
+fn token_ir_captures_sanitized_spans_and_zero_width_edges() {
+    let core = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let adapter = TueTokenAdapter::new("mini-bpe", core);
+    let policy = PolicyConfig {
+        guards: GuardConfig {
+            zero_width: Action::Sanitize,
+            ..Default::default()
+        },
+        rules: vec![Rule {
+            id: "mask_x".into(),
+            pattern: "X".into(),
+            is_regex: false,
+            action: Action::Sanitize,
+            replacement: Some("hello".into()),
+            description: None,
+        }],
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, adapter).unwrap();
+    // "X" expands from 1 byte to 5 bytes ("hello"), shifting "\u{200B}hello" after it!
+    let res = engine.evaluate("X \u{200B}hello").unwrap();
+    assert_eq!(res.verdict, Verdict::Sanitize);
+    assert_eq!(res.sanitized_text.as_deref(), Some("hello hello"));
+    assert_eq!(res.token_ir.tokens[0].surface, "hello");
+    assert!(res.token_ir.tokens[0].flags.contains(TokenFlags::PATTERN_MATCHED));
+    assert!(res.token_ir.tokens[0].flags.contains(TokenFlags::SANITIZED));
+    assert!(res.token_ir.tokens[0].rule_hits.contains(&"mask_x".to_string()));
+
+    let last = res.token_ir.tokens.last().unwrap();
+    assert!(last.flags.contains(TokenFlags::UNICODE_OBFUSCATED));
+    assert!(last.flags.contains(TokenFlags::SANITIZED));
+    assert!(last.rule_hits.contains(&"guard.zero_width".to_string()));
+}
+
+#[test]
+fn token_ir_flags_and_blocks_cross_boundary_tokens() {
+    let core = TueTokenizer::from_json_bytes(MINI_JSON).unwrap();
+    let adapter = TueTokenAdapter::new("mini-bpe", core);
+    let policy = PolicyConfig {
+        block_cross_boundary_tokens: true,
+        ..Default::default()
+    };
+    let engine = PolicyEngine::new(policy, adapter).unwrap();
+
+    // "hello" is merged into a single BPE token [0..5]; split provenance at 2 forces a cross-boundary token!
+    let mut prov = ProvenanceMap::new();
+    prov.push(0, 2, TrustLevel::System, "sys");
+    prov.push(2, 5, TrustLevel::User, "usr");
+
+    let res = engine.evaluate_with_provenance("hello", Some(&prov)).unwrap();
+    assert_eq!(res.verdict, Verdict::Block);
+    assert_eq!(res.token_ir.cross_boundary_tokens().len(), 1);
+    assert!(res.findings.iter().any(|f| f.rule_id == "boundary.cross_trust"));
+}
+
+#[test]
+fn custom_tokenizer_without_offsets_falls_back_cleanly() {
+    let policy = PolicyConfig::default();
+    let engine = PolicyEngine::new(policy, MockByteTokenizer::new()).unwrap();
+    let res = engine.evaluate("abc").unwrap();
+    assert_eq!(res.verdict, Verdict::Allow);
+    assert_eq!(res.token_ir.tokens.len(), 3);
+    assert_eq!(res.token_ir.tokens[0].span.start, 0);
+    assert_eq!(res.token_ir.tokens[0].span.end, 3);
 }

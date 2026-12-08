@@ -7,6 +7,7 @@ description = "Deterministic bounded-step bytecode VM for TokenPolicy"
 
 [dependencies]
 tp-ir = { path = "../tp-ir" }
+tp-provenance = { path = "../tp-provenance", default-features = false }
 tp-automata = { path = "../tp-automata" }
 tp-tokenizer = { path = "../tp-tokenizer", default-features = false }
 tp-unicode = { path = "../tp-unicode" }

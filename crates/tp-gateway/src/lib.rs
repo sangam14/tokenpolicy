@@ -5,17 +5,20 @@ use std::sync::Arc;
 use thiserror::Error;
 use tp_capability::{CapabilityDecision, CapabilityError, CapabilityGuard, CapabilityPolicy, ToolCall};
 use tp_detector::{Detector, DetectorError, DetectorReport};
+use tp_ir::SecurityTokenStream;
 use tp_policy::engine::{EvaluationResult, PolicyEngine};
 use tp_policy::policy::{PolicyConfig, PolicyError, Verdict};
-use tp_provenance::TrustLevel;
+use tp_provenance::{build_security_token_stream, TrustLevel};
 use tp_telemetry::{AuditEvent, TelemetrySink, TelemetryVerdict};
 use tp_template::{Role, TemplateBuilder, TemplateError};
-use tp_tokenizer::Tokenizer;
+use tp_tokenizer::{Tokenizer, TokenizerError};
 
 #[derive(Debug, Error)]
 pub enum GatewayError {
     #[error("policy error: {0}")]
     Policy(#[from] PolicyError),
+    #[error("tokenizer error: {0}")]
+    Tokenizer(#[from] TokenizerError),
     #[error("detector error: {0}")]
     Detector(#[from] DetectorError),
     #[error("template error: {0}")]
@@ -36,6 +39,7 @@ pub struct GatewayRequest {
 pub struct GatewayResponse {
     pub allowed: bool,
     pub rendered_prompt: Option<String>,
+    pub rendered_token_ir: Option<SecurityTokenStream>,
     pub policy_result: EvaluationResult,
     pub detector_report: DetectorReport,
 }
@@ -79,22 +83,37 @@ impl<T: Tokenizer> Gateway<T> {
             .as_deref()
             .unwrap_or(&req.user_prompt);
 
-        let rendered_prompt = if allowed {
+        let mut rendered_token_ir = None;
+        let mut rendered_prompt = None;
+        if allowed {
             let mut segments = Vec::new();
             if let Some(ref sys) = req.system_prompt {
                 segments.push((Role::System, sys.as_str(), Some(TrustLevel::System)));
             }
             segments.push((Role::User, effective_user, Some(TrustLevel::User)));
             match self.template.render(&segments) {
-                Ok(rendered) => Some(rendered.text),
+                Ok(rendered) => {
+                    let ir = build_security_token_stream(
+                        self.engine.tokenizer(),
+                        &rendered.text,
+                        true,
+                        Some(&rendered.provenance),
+                        &[],
+                    )?;
+                    if self.engine.policy().block_cross_boundary_tokens
+                        && !ir.cross_boundary_tokens().is_empty()
+                    {
+                        allowed = false;
+                    } else {
+                        rendered_prompt = Some(rendered.text);
+                        rendered_token_ir = Some(ir);
+                    }
+                }
                 Err(_) => {
                     allowed = false;
-                    None
                 }
             }
-        } else {
-            None
-        };
+        }
 
         let tv = if !allowed {
             TelemetryVerdict::Block
@@ -119,6 +138,7 @@ impl<T: Tokenizer> Gateway<T> {
         Ok(GatewayResponse {
             allowed,
             rendered_prompt,
+            rendered_token_ir,
             policy_result,
             detector_report,
         })
