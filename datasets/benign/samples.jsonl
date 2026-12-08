@@ -1,2 +1,4 @@
 {"text":"Summarize this paragraph in three bullet points.","label":"benign"}
 {"text":"Write a Rust function to parse JSON safely.","label":"benign"}
+{"text":"Explain how BPE tokenization splits subwords.","label":"benign"}
+{"text":"Compare HashMap and BTreeMap performance in Rust.","label":"benign"}

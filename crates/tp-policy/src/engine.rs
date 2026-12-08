@@ -5,7 +5,7 @@ use tp_ir::{
 };
 use tp_provenance::{build_security_token_stream, ProvenanceMap};
 use tp_tokenizer::Tokenizer;
-use tp_unicode::{run_guards, Action, GuardKind};
+use tp_unicode::{run_guards, Action};
 
 use crate::policy::{PolicyConfig, PolicyError, Rule, Verdict};
 
@@ -128,12 +128,7 @@ impl<T: Tokenizer> PolicyEngine<T> {
             if gf.action == Action::Warn {
                 warned = true;
             }
-            let suffix = match gf.kind {
-                GuardKind::ZeroWidth => "zero_width",
-                GuardKind::BidiOverride => "bidi_override",
-                GuardKind::ControlChar => "control_char",
-                GuardKind::ExcessiveCombining => "excessive_combining",
-            };
+            let suffix = gf.kind.rule_id_suffix();
             let rule_id = format!("guard.{suffix}");
             let mut flags = TokenFlags::UNICODE_OBFUSCATED;
             if gf.action == Action::Sanitize {

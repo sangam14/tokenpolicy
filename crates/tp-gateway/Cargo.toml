@@ -5,6 +5,10 @@ edition = "2021"
 license = "MIT"
 description = "End-to-end LLM gateway enforcement pipeline for TokenPolicy"
 
+[features]
+default = []
+http = ["dep:axum", "dep:tokio"]
+
 [dependencies]
 tp-ir = { path = "../tp-ir" }
 tp-unicode = { path = "../tp-unicode" }
@@ -17,7 +21,10 @@ tp-provenance = { path = "../tp-provenance" }
 tp-telemetry = { path = "../tp-telemetry" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+axum = { version = "0.8", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"], optional = true }
 
 [dev-dependencies]
 tuetoken-core = { path = "../tuetoken-core" }
 tp-tokenizer = { path = "../tp-tokenizer" }
+serde_json = "1"

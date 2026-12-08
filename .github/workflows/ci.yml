@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: >
+          cargo fmt
+          -p tp-automata -p tp-capability -p tp-cli -p tp-compiler -p tp-detector
+          -p tp-gateway -p tp-inference -p tp-ir -p tp-policy -p tp-provenance
+          -p tp-telemetry -p tp-template -p tp-tokenizer -p tp-unicode -p tp-vm
+          -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Test workspace
+        run: cargo test --workspace --all-features
+
+      - name: Test without default features
+        run: |
+          cargo check -p tp-tokenizer --no-default-features
+          cargo check -p tp-policy --no-default-features
+          cargo check -p tp-gateway --no-default-features
+
+      - name: Ensure zero PyO3 dependencies
+        run: |
+          if cargo tree --workspace | grep -qi pyo3; then
+            echo "PyO3 dependency found!"
+            exit 1
+          fi
+
+      - name: Cargo deny check
+        uses: EmbarkStudios/cargo-deny-action@v2

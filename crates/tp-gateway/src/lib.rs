@@ -1,5 +1,8 @@
 //! `tp-gateway` — End-to-end policy, template, detector, capability, and telemetry pipeline.
 
+#[cfg(feature = "http")]
+pub mod http;
+
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;

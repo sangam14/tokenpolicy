@@ -62,6 +62,8 @@ struct RawModel {
     #[serde(rename = "type")]
     model_type: Option<String>,
     #[serde(default)]
+    byte_fallback: bool,
+    #[serde(default)]
     vocab: Option<HashMap<String, u32>>,
     #[serde(default)]
     merges: Option<Vec<Value>>,
@@ -85,11 +87,15 @@ pub struct TueTokenizer {
     c2b: [u16; 324],
     singleton_u32: [u32; 256],
     byte_fast: bool,
+    byte_fallback: bool,
+    decode_strip_space: bool,
+    char_ascii: [i32; 128],
+    char_map: FxHashMap<u32, u32>,
     map: bpe::MergeMap,
     byte_arena: Vec<u8>,
     byte_span: Vec<(u32, u32)>,
     normalizer: norm::Normalizer,
-    pretok: pretok::Pretok,
+    fast_pretok: Option<pretok::Pretok>,
     pretok_pipe: Option<pretok_pipe::PretokPipe>,
 }
 
@@ -134,6 +140,118 @@ fn decode_bytelevel_into(s: &str, c2b: &[u16; 324], out: &mut Vec<u8>) {
             let mut buf = [0u8; 4];
             out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
         }
+    }
+}
+
+fn decode_byte_fallback_into(s: &str, out: &mut Vec<u8>) {
+    let b = s.as_bytes();
+    if b.len() == 6 && &b[..3] == b"<0x" && b[5] == b'>' {
+        if let Ok(v) = u8::from_str_radix(&s[3..5], 16) {
+            out.push(v);
+            return;
+        }
+    }
+    if s.contains('\u{2581}') {
+        for ch in s.chars() {
+            if ch == '\u{2581}' {
+                out.push(b' ');
+            } else {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    } else {
+        out.extend_from_slice(b);
+    }
+}
+
+fn detect_decode_strip(dec: &Value) -> bool {
+    let is_strip = |v: &Value| {
+        v.get("type").and_then(|t| t.as_str()) == Some("Strip")
+            && v.get("content").and_then(|c| c.as_str()) == Some(" ")
+            && v.get("start").and_then(|s| s.as_u64()).unwrap_or(0) > 0
+    };
+    if is_strip(dec) {
+        return true;
+    }
+    if dec.get("type").and_then(|v| v.as_str()) == Some("Sequence") {
+        if let Some(arr) = dec.get("decoders").and_then(|v| v.as_array()) {
+            return arr.iter().any(is_strip);
+        }
+    }
+    false
+}
+
+fn detect_pretok(pre: &Value) -> Option<pretok::Pretok> {
+    let t = pre.get("type")?.as_str()?;
+    if t == "ByteLevel" {
+        let aps = pre
+            .get("add_prefix_space")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let use_regex = pre
+            .get("use_regex")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        return if !aps && use_regex {
+            Some(pretok::Pretok::Word(false))
+        } else {
+            None
+        };
+    }
+    if t != "Sequence" {
+        return None;
+    }
+    let pts = pre.get("pretokenizers")?.as_array()?;
+    if pts.len() != 2 {
+        return None;
+    }
+    if pts[1].get("type").and_then(|v| v.as_str()) != Some("ByteLevel") {
+        return None;
+    }
+    let bl_aps = pts[1]
+        .get("add_prefix_space")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let bl_use_regex = pts[1]
+        .get("use_regex")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if bl_aps {
+        return None;
+    }
+    match pts[0].get("type").and_then(|v| v.as_str())? {
+        "Digits" => {
+            let indiv = pts[0]
+                .get("individual_digits")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if indiv && bl_use_regex {
+                Some(pretok::Pretok::Word(true))
+            } else {
+                None
+            }
+        }
+        "Split" => {
+            if bl_use_regex {
+                return None;
+            }
+            let beh = pts[0]
+                .get("behavior")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Isolated");
+            let inv = pts[0]
+                .get("invert")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let total_ok = (beh == "Isolated" && !inv) || (beh == "Removed" && inv);
+            if !total_ok {
+                return None;
+            }
+            let raw_pat = pts[0].get("pattern")?.get("Regex")?.as_str()?;
+            match_fast_split_regex(raw_pat)
+        }
+        _ => None,
     }
 }
 
@@ -280,19 +398,57 @@ impl TueTokenizer {
             )
         };
 
+        let byte_fallback = model.byte_fallback;
         let mut singleton = [-1i32; 256];
         let mut singleton_u32 = [0u32; 256];
-        for b in 0u8..=255 {
-            let ch = byte_to_bytelevel_char(b, &c2b);
-            let mut s = [0u8; 4];
-            let key = ch.encode_utf8(&mut s);
-            let Some(&id) = token_to_id.get(key) else {
-                return Err(TueTokenError::InvalidTokenizer(format!(
-                    "missing ByteLevel single-byte token for byte 0x{b:02x}"
-                )));
-            };
-            singleton[b as usize] = id as i32;
-            singleton_u32[b as usize] = id;
+        let mut char_ascii = [-1i32; 128];
+        let mut char_map = FxHashMap::default();
+
+        if byte_fallback {
+            for b in 0u8..=255 {
+                let upper = format!("<0x{b:02X}>");
+                let lower = format!("<0x{b:02x}>");
+                let id = token_to_id
+                    .get(&upper)
+                    .or_else(|| token_to_id.get(&lower))
+                    .copied();
+                let Some(id) = id else {
+                    return Err(TueTokenError::InvalidTokenizer(format!(
+                        "missing byte_fallback token for byte 0x{b:02X}"
+                    )));
+                };
+                singleton[b as usize] = id as i32;
+                singleton_u32[b as usize] = id;
+            }
+            for (id, slot) in vocab.iter().enumerate() {
+                if special_skip_mask.get(id).copied().unwrap_or(false) {
+                    continue;
+                }
+                if let Some(tok) = slot {
+                    let mut chars = tok.chars();
+                    if let (Some(ch), None) = (chars.next(), chars.next()) {
+                        let cp = ch as u32;
+                        if cp < 128 {
+                            char_ascii[cp as usize] = id as i32;
+                        } else {
+                            char_map.insert(cp, id as u32);
+                        }
+                    }
+                }
+            }
+        } else {
+            for b in 0u8..=255 {
+                let ch = byte_to_bytelevel_char(b, &c2b);
+                let mut s = [0u8; 4];
+                let key = ch.encode_utf8(&mut s);
+                let Some(&id) = token_to_id.get(key) else {
+                    return Err(TueTokenError::InvalidTokenizer(format!(
+                        "missing ByteLevel single-byte token for byte 0x{b:02x}"
+                    )));
+                };
+                singleton[b as usize] = id as i32;
+                singleton_u32[b as usize] = id;
+            }
         }
 
         let mut merges = Vec::new();
@@ -327,7 +483,8 @@ impl TueTokenizer {
         let monotonic =
             (0..vocab_size).all(|id| produce_max[id] == 0 || produce_max[id] < consume_min[id]);
         let mut map = bpe::MergeMap::new_with_opts(&merges, true, false);
-        let byte_fast = monotonic && map.init_byte_tables(&singleton, &merges, monotonic);
+        let byte_fast =
+            !byte_fallback && monotonic && map.init_byte_tables(&singleton, &merges, monotonic);
 
         let mut byte_arena = Vec::new();
         let mut byte_span = vec![(0u32, 0u32); vocab_size];
@@ -336,6 +493,8 @@ impl TueTokenizer {
                 let start = byte_arena.len() as u32;
                 if special_skip_mask.get(id).copied().unwrap_or(false) {
                     byte_arena.extend_from_slice(tok.as_bytes());
+                } else if byte_fallback {
+                    decode_byte_fallback_into(tok, &mut byte_arena);
                 } else {
                     decode_bytelevel_into(tok, &c2b, &mut byte_arena);
                 }
@@ -348,13 +507,16 @@ impl TueTokenizer {
         let normalizer = norm::Normalizer::from_json(&norm_val)
             .map_err(|e| TueTokenError::InvalidTokenizer(format!("normalizer: {e}")))?;
 
+        let dec_val = raw.decoder.unwrap_or(Value::Null);
+        let decode_strip_space = byte_fallback && detect_decode_strip(&dec_val);
+
         let pre_val = raw.pre_tokenizer.unwrap_or(Value::Null);
-        let pretok_pipe = pretok_pipe::PretokPipe::from_json(&pre_val)
-            .map_err(|e| TueTokenError::InvalidTokenizer(format!("pre_tokenizer: {e}")))?;
-        let pretok = pretok::Pretok::Generic {
-            max_digits: 0,
-            marks: false,
-            no_nl: false,
+        let fast_pretok = (!byte_fallback).then(|| detect_pretok(&pre_val)).flatten();
+        let pretok_pipe = if fast_pretok.is_some() {
+            None
+        } else {
+            pretok_pipe::PretokPipe::from_json(&pre_val)
+                .map_err(|e| TueTokenError::InvalidTokenizer(format!("pre_tokenizer: {e}")))?
         };
 
         Ok(Self {
@@ -369,11 +531,15 @@ impl TueTokenizer {
             c2b,
             singleton_u32,
             byte_fast,
+            byte_fallback,
+            decode_strip_space,
+            char_ascii,
+            char_map,
             map,
             byte_arena,
             byte_span,
             normalizer,
-            pretok,
+            fast_pretok,
             pretok_pipe,
         })
     }
@@ -495,7 +661,19 @@ impl TueTokenizer {
             return;
         }
         let normalized = self.normalizer.apply(text);
-        if matches!(normalized, std::borrow::Cow::Borrowed(_)) {
+        if !self.byte_fallback && matches!(normalized, std::borrow::Cow::Borrowed(_)) {
+            if let Some(k) = self.fast_pretok {
+                let bytes = text.as_bytes();
+                let mut pos = 0;
+                while pos < bytes.len() {
+                    let end = pretok::next_chunk_end(k, bytes, pos)
+                        .max(pos + 1)
+                        .min(bytes.len());
+                    self.push_chunk_with_offsets(&bytes[pos..end], base_offset + pos, out, offsets);
+                    pos = end;
+                }
+                return;
+            }
             if let Some(ref pipe) = self.pretok_pipe {
                 if pipe.is_slice_only() {
                     let ranges = pipe.chunk_ranges(text);
@@ -524,18 +702,10 @@ impl TueTokenizer {
         Ok(out)
     }
 
-    fn merge_chunk(&self, chunk: &[u8], out: &mut Vec<u32>) {
-        if chunk.is_empty() {
+    fn merge_token_vec(&self, orig_tokens: Vec<u32>, out: &mut Vec<u32>) {
+        if orig_tokens.is_empty() {
             return;
         }
-        if self.byte_fast && chunk.len() <= 64 {
-            bpe::merge_bytes_into(chunk, &self.singleton_u32, &self.map, out);
-            return;
-        }
-        let orig_tokens: Vec<u32> = chunk
-            .iter()
-            .map(|&b| self.singleton_u32[b as usize])
-            .collect();
         let mut tokens = orig_tokens.clone();
         let mut ranks = Vec::new();
         let mut ntok = Vec::new();
@@ -556,13 +726,66 @@ impl TueTokenizer {
         out.extend_from_slice(&tokens);
     }
 
+    fn merge_chunk(&self, chunk: &[u8], out: &mut Vec<u32>) {
+        if chunk.is_empty() {
+            return;
+        }
+        if self.byte_fallback {
+            if let Ok(s) = std::str::from_utf8(chunk) {
+                let mut orig_tokens = Vec::with_capacity(s.len());
+                for ch in s.chars() {
+                    let cp = ch as u32;
+                    let mapped = if cp < 128 {
+                        let id = self.char_ascii[cp as usize];
+                        if id >= 0 {
+                            Some(id as u32)
+                        } else {
+                            None
+                        }
+                    } else {
+                        self.char_map.get(&cp).copied()
+                    };
+                    if let Some(id) = mapped {
+                        orig_tokens.push(id);
+                    } else {
+                        let mut buf = [0u8; 4];
+                        for &b in ch.encode_utf8(&mut buf).as_bytes() {
+                            orig_tokens.push(self.singleton_u32[b as usize]);
+                        }
+                    }
+                }
+                self.merge_token_vec(orig_tokens, out);
+                return;
+            }
+        }
+        if self.byte_fast && chunk.len() <= 64 {
+            bpe::merge_bytes_into(chunk, &self.singleton_u32, &self.map, out);
+            return;
+        }
+        let orig_tokens: Vec<u32> = chunk
+            .iter()
+            .map(|&b| self.singleton_u32[b as usize])
+            .collect();
+        self.merge_token_vec(orig_tokens, out);
+    }
+
     fn encode_fragment_into(&self, text: &str, out: &mut Vec<u32>) {
         if text.is_empty() {
             return;
         }
         let normalized = self.normalizer.apply(text);
         let s = normalized.as_ref();
-        if let Some(ref pipe) = self.pretok_pipe {
+        if let Some(k) = self.fast_pretok {
+            let bytes = s.as_bytes();
+            let mut pos = 0;
+            while pos < bytes.len() {
+                let end = pretok::next_chunk_end(k, bytes, pos)
+                    .max(pos + 1)
+                    .min(bytes.len());
+                self.merge_chunk(&bytes[pos..end], out);
+                pos = end;
+            }
+        } else if let Some(ref pipe) = self.pretok_pipe {
             let mut ps = pretok_pipe::PipeScratch::default();
             pipe.for_each_chunk(s, true, &self.c2b, &mut ps, |chunk_bytes| {
                 self.merge_chunk(chunk_bytes, out);
@@ -588,7 +811,12 @@ impl TueTokenizer {
             let e = s + len as usize;
             buf.extend_from_slice(&self.byte_arena[s..e]);
         }
-        Ok(String::from_utf8_lossy(&buf).into_owned())
+        let slice = if self.decode_strip_space && buf.starts_with(b" ") {
+            &buf[1..]
+        } else {
+            &buf[..]
+        };
+        Ok(String::from_utf8_lossy(slice).into_owned())
     }
 
     /// Count tokens for the given input text.

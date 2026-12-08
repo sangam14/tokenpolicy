@@ -3,13 +3,17 @@ use serde::Serialize;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use tp_capability::CapabilityPolicy;
+use tp_gateway::Gateway;
 use tp_ir::{ByteSpan, SecurityTokenStream, SpanAnnotation, TokenFlags};
-use tp_policy::engine::PolicyEngine;
+use tp_policy::engine::{Finding, PolicyEngine};
 use tp_policy::policy::{Action, GuardConfig, PolicyConfig, Verdict};
 use tp_provenance::build_security_token_stream;
-use tp_tokenizer::{Tokenizer, TueTokenAdapter};
-use tp_unicode::{run_guards, GuardFinding, GuardKind};
+use tp_telemetry::TelemetrySink;
+use tp_tokenizer::{ModelManifest, Tokenizer, TueTokenAdapter};
+use tp_unicode::run_guards;
 use tuetoken_core::TueTokenizer;
 
 #[derive(Parser)]
@@ -29,6 +33,9 @@ enum Commands {
         /// Path to HuggingFace tokenizer.json
         #[arg(long)]
         tokenizer: PathBuf,
+        /// Optional model manifest JSON to verify tokenizer integrity
+        #[arg(long)]
+        manifest: Option<PathBuf>,
         /// Path to policy config (.json, .yaml/.yml, .toml)
         #[arg(long)]
         policy: PathBuf,
@@ -50,6 +57,9 @@ enum Commands {
         /// Path to HuggingFace tokenizer.json
         #[arg(long)]
         tokenizer: PathBuf,
+        /// Optional model manifest JSON to verify tokenizer integrity
+        #[arg(long)]
+        manifest: Option<PathBuf>,
         /// Inline input text (reads stdin if neither --input nor --file is set)
         #[arg(long, conflicts_with = "file")]
         input: Option<String>,
@@ -71,10 +81,42 @@ enum Commands {
         /// Optional HuggingFace tokenizer.json to extract special tokens
         #[arg(long)]
         tokenizer: Option<PathBuf>,
+        /// Optional model manifest JSON to verify tokenizer integrity
+        #[arg(long)]
+        manifest: Option<PathBuf>,
         /// Optional output file path (prints to stdout if omitted)
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Start an HTTP gateway server enforcing TokenPolicy.
+    Serve {
+        /// Path to HuggingFace tokenizer.json
+        #[arg(long)]
+        tokenizer: PathBuf,
+        /// Optional model manifest JSON to verify tokenizer integrity
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Path to policy config (.json, .yaml/.yml, .toml)
+        #[arg(long)]
+        policy: PathBuf,
+        /// Optional capability policy YAML/JSON file
+        #[arg(long)]
+        capability: Option<PathBuf>,
+        /// Socket listen address
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: String,
+    },
+}
+
+#[derive(Serialize)]
+struct CheckOutput {
+    verdict: Verdict,
+    sanitized_text: Option<String>,
+    token_count: usize,
+    byte_count: usize,
+    findings: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token_ir: Option<SecurityTokenStream>,
 }
 
 #[derive(Serialize)]
@@ -90,7 +132,7 @@ struct InspectOutput {
     token_count: usize,
     byte_count: usize,
     tokens: Vec<InspectToken>,
-    guard_findings: Vec<GuardFinding>,
+    guard_findings: Vec<tp_unicode::GuardFinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     token_ir: Option<SecurityTokenStream>,
 }
@@ -110,15 +152,44 @@ fn read_input(input: Option<String>, file: Option<PathBuf>) -> Result<String, St
     Ok(buf)
 }
 
-fn load_adapter(path: &PathBuf) -> Result<TueTokenAdapter, String> {
-    let core = TueTokenizer::from_file(path)
+fn load_adapter(path: &PathBuf, manifest: Option<&PathBuf>) -> Result<TueTokenAdapter, String> {
+    let raw_bytes =
+        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let core = TueTokenizer::from_json_bytes(&raw_bytes)
         .map_err(|e| format!("failed to load tokenizer {}: {e}", path.display()))?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("tuetoken")
         .to_string();
-    Ok(TueTokenAdapter::new(name, core))
+    let adapter = TueTokenAdapter::new(name, core);
+    if let Some(manifest_path) = manifest {
+        let m = ModelManifest::from_file(manifest_path)
+            .map_err(|e| format!("failed to load manifest {}: {e}", manifest_path.display()))?;
+        m.verify_bytes_and_tokenizer(&raw_bytes, &adapter)
+            .map_err(|e| format!("manifest verification failed: {e}"))?;
+    }
+    Ok(adapter)
+}
+
+fn load_capability(path: Option<&PathBuf>) -> Result<CapabilityPolicy, String> {
+    let Some(p) = path else {
+        return Ok(CapabilityPolicy::default());
+    };
+    let s = std::fs::read_to_string(p)
+        .map_err(|e| format!("failed to read capability {}: {e}", p.display()))?;
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "json" => serde_json::from_str(&s).map_err(|e| format!("capability JSON error: {e}")),
+        "yaml" | "yml" => {
+            serde_yml::from_str(&s).map_err(|e| format!("capability YAML error: {e}"))
+        }
+        other => Err(format!("unsupported capability format {other:?}")),
+    }
 }
 
 fn run() -> Result<u8, String> {
@@ -126,13 +197,14 @@ fn run() -> Result<u8, String> {
     match cli.command {
         Commands::Check {
             tokenizer,
+            manifest,
             policy,
             input,
             file,
             ir,
             json,
         } => {
-            let adapter = load_adapter(&tokenizer)?;
+            let adapter = load_adapter(&tokenizer, manifest.as_ref())?;
             let policy_cfg = PolicyConfig::from_file(&policy)
                 .map_err(|e| format!("failed to load policy {}: {e}", policy.display()))?;
             let text = read_input(input, file)?;
@@ -143,7 +215,15 @@ fn run() -> Result<u8, String> {
                 .map_err(|e| format!("evaluation error: {e}"))?;
 
             if json {
-                let out = serde_json::to_string_pretty(&res)
+                let out_obj = CheckOutput {
+                    verdict: res.verdict,
+                    sanitized_text: res.sanitized_text,
+                    token_count: res.token_count,
+                    byte_count: res.byte_count,
+                    findings: res.findings,
+                    token_ir: if ir { Some(res.token_ir) } else { None },
+                };
+                let out = serde_json::to_string_pretty(&out_obj)
                     .map_err(|e| format!("JSON serialization error: {e}"))?;
                 println!("{out}");
             } else {
@@ -184,12 +264,13 @@ fn run() -> Result<u8, String> {
         }
         Commands::Inspect {
             tokenizer,
+            manifest,
             input,
             file,
             ir,
             json,
         } => {
-            let adapter = load_adapter(&tokenizer)?;
+            let adapter = load_adapter(&tokenizer, manifest.as_ref())?;
             let text = read_input(input, file)?;
             let (ids, offsets) = adapter
                 .encode_with_offsets(&text, false)
@@ -215,19 +296,17 @@ fn run() -> Result<u8, String> {
                 control_chars: Action::Warn,
                 excessive_combining: Action::Warn,
                 max_combining_marks: 4,
+                tag_chars: Action::Warn,
+                soft_hyphens: Action::Warn,
+                confusables: Action::Warn,
+                normalize_nfkc: false,
             };
             let guard_report = run_guards(&text, &diag_cfg);
 
             let token_ir = if ir {
                 let mut annotations = Vec::new();
                 for gf in &guard_report.findings {
-                    let suffix = match gf.kind {
-                        GuardKind::ZeroWidth => "zero_width",
-                        GuardKind::BidiOverride => "bidi_override",
-                        GuardKind::ControlChar => "control_char",
-                        GuardKind::ExcessiveCombining => "excessive_combining",
-                    };
-                    let rule_id = format!("guard.{suffix}");
+                    let rule_id = format!("guard.{}", gf.kind.rule_id_suffix());
                     for &(s, e) in &gf.spans {
                         annotations.push(SpanAnnotation {
                             span: ByteSpan::new(s, e),
@@ -290,10 +369,13 @@ fn run() -> Result<u8, String> {
         Commands::Compile {
             policy,
             tokenizer,
+            manifest,
             out,
         } => {
             let specials = match tokenizer {
-                Some(ref tok_path) => load_adapter(tok_path)?.special_tokens().to_vec(),
+                Some(ref tok_path) => load_adapter(tok_path, manifest.as_ref())?
+                    .special_tokens()
+                    .to_vec(),
                 None => Vec::new(),
             };
             let prog = tp_compiler::load_and_compile_file(&policy, &specials)
@@ -306,6 +388,29 @@ fn run() -> Result<u8, String> {
             } else {
                 println!("{json}");
             }
+            Ok(0)
+        }
+        Commands::Serve {
+            tokenizer,
+            manifest,
+            policy,
+            capability,
+            listen,
+        } => {
+            let adapter = load_adapter(&tokenizer, manifest.as_ref())?;
+            let policy_cfg = PolicyConfig::from_file(&policy)
+                .map_err(|e| format!("failed to load policy {}: {e}", policy.display()))?;
+            let cap_cfg = load_capability(capability.as_ref())?;
+            let telemetry = Arc::new(TelemetrySink::new());
+            let gw = Arc::new(
+                Gateway::new(policy_cfg, cap_cfg, adapter, telemetry)
+                    .map_err(|e| format!("gateway init error: {e}"))?,
+            );
+
+            let rt =
+                tokio::runtime::Runtime::new().map_err(|e| format!("tokio runtime error: {e}"))?;
+            rt.block_on(tp_gateway::http::serve(gw, &listen))
+                .map_err(|e| format!("server error: {e}"))?;
             Ok(0)
         }
     }

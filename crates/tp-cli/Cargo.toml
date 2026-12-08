@@ -16,7 +16,12 @@ tp-policy = { path = "../tp-policy" }
 tp-compiler = { path = "../tp-compiler" }
 tp-tokenizer = { path = "../tp-tokenizer" }
 tp-unicode = { path = "../tp-unicode" }
+tp-capability = { path = "../tp-capability" }
+tp-telemetry = { path = "../tp-telemetry" }
+tp-gateway = { path = "../tp-gateway", features = ["http"] }
 tuetoken-core = { path = "../tuetoken-core" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yml = "0.0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

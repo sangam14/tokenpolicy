@@ -1,7 +1,10 @@
 {
   "name": "mini-bpe",
   "vocab_size": 261,
+  "model_type": "BPE",
+  "pre_tokenizer": "ByteLevel",
   "special_tokens": ["<|endoftext|>"],
   "format": "huggingface-tokenizer-json",
+  "sha256": "0ca86e5fedf33919f75daf7f5eca76369a63e66b6e29eceeb730273a1350ae1d",
   "fixture_path": "crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json"
 }

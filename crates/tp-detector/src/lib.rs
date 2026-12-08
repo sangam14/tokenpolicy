@@ -77,6 +77,10 @@ impl Detector {
             control_chars: Action::Sanitize,
             excessive_combining: Action::Sanitize,
             max_combining_marks: 4,
+            tag_chars: Action::Sanitize,
+            soft_hyphens: Action::Sanitize,
+            confusables: Action::Sanitize,
+            normalize_nfkc: false,
         };
         let guard = run_guards(input, &diag_cfg);
         let features = TextFeatures::extract(input);

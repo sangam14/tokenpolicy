@@ -48,3 +48,12 @@ fn rejects_sanitize_action_on_budgets() {
         PolicyConfig::from_json_str(r#"{"name":"b","max_bytes":10,"max_bytes_action":"sanitize"}"#);
     assert!(matches!(bad_bytes, Err(PolicyError::Parse(_))));
 }
+
+#[test]
+fn rejects_unknown_fields_in_policy_config() {
+    let typo_json = PolicyConfig::from_json_str(r#"{"name":"t","max_token":10}"#);
+    assert!(matches!(typo_json, Err(PolicyError::Parse(_))));
+
+    let typo_yaml = PolicyConfig::from_yaml_str("name: t\nbuilt_in_rules: true\n");
+    assert!(matches!(typo_yaml, Err(PolicyError::Parse(_))));
+}

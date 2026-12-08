@@ -35,13 +35,14 @@ pub enum PolicyError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SpecialTokenPolicy {
     pub action: Action,
     pub allowed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rule {
     pub id: String,
     pub pattern: String,
@@ -64,7 +65,7 @@ fn default_policy_name() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PolicyConfig {
     #[serde(default = "default_policy_name")]
     pub name: String,

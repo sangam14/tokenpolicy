@@ -29,6 +29,33 @@ fn block_guard_reports_byte_spans_in_output_text() {
 }
 
 #[test]
+fn strips_unicode_tags_soft_hyphens_and_normalizes_confusables_and_nfkc() {
+    let cfg = GuardConfig {
+        tag_chars: Action::Sanitize,
+        soft_hyphens: Action::Sanitize,
+        confusables: Action::Sanitize,
+        normalize_nfkc: true,
+        ..Default::default()
+    };
+    // Mathematical bold "𝐢" + Cyrillic "і" (`\u{0456}`) + soft hyphen + tag char
+    let input = "𝐢\u{00AD}gn\u{043E}re\u{E0041}";
+    let report = run_guards(input, &cfg);
+    assert!(report.modified);
+    assert!(!report.blocked);
+    assert_eq!(report.text, "ignore");
+    assert!(report
+        .findings
+        .iter()
+        .any(|f| f.kind == GuardKind::SoftHyphen));
+    assert!(report.findings.iter().any(|f| f.kind == GuardKind::TagChar));
+    assert!(report
+        .findings
+        .iter()
+        .any(|f| f.kind == GuardKind::Confusable));
+    assert!(report.findings.iter().any(|f| f.kind == GuardKind::Nfkc));
+}
+
+#[test]
 fn blocks_bidi_override() {
     let cfg = GuardConfig {
         bidi_override: Action::Block,

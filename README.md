@@ -70,12 +70,21 @@ cargo tree --workspace | grep -i pyo3 || echo "NO_PYO3"
 ### CLI Usage (`tokenpolicy`)
 
 ```bash
-# Check input against a policy and emit Security-aware Token IR JSON
+# Check input against a policy, verifying the tokenizer against a model manifest
 cargo run -p tp-cli -- check \
   --tokenizer crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json \
+  --manifest models/manifests/mini_bpe_manifest.json \
   --policy policies/injection/default.yaml \
   --input "hello" \
   --ir --json
+
+# Start the HTTP gateway server (POST /v1/evaluate, /v1/tools/authorize, GET /health, /v1/metrics)
+cargo run -p tp-cli -- serve \
+  --tokenizer crates/tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json \
+  --manifest models/manifests/mini_bpe_manifest.json \
+  --policy policies/injection/default.yaml \
+  --capability policies/capability/default.yaml \
+  --listen 127.0.0.1:8080
 
 # Inspect tokens, byte offsets, Unicode guards, and Token IR
 cargo run -p tp-cli -- inspect \

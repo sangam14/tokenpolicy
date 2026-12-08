@@ -11,6 +11,10 @@ const POLICY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/strict_policy.yaml"
 );
+const MANIFEST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../models/manifests/mini_bpe_manifest.json"
+);
 
 #[test]
 fn check_allows_clean_text_with_exit_0() {
@@ -183,4 +187,39 @@ fn check_and_inspect_with_ir_flag_emit_security_token_stream() {
             .iter()
             .any(|f| f == "UNICODE_OBFUSCATED")
     }));
+}
+
+#[test]
+fn check_with_manifest_verifies_tokenizer_integrity() {
+    let ok = Command::new(BIN)
+        .args([
+            "check",
+            "--tokenizer",
+            TOKENIZER,
+            "--manifest",
+            MANIFEST,
+            "--policy",
+            POLICY,
+            "--input",
+            "hello",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(ok.status.code(), Some(0));
+
+    let bad = Command::new(BIN)
+        .args([
+            "check",
+            "--tokenizer",
+            TOKENIZER,
+            "--manifest",
+            "/nonexistent/manifest.json",
+            "--policy",
+            POLICY,
+            "--input",
+            "hello",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
 }

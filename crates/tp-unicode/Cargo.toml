@@ -7,3 +7,4 @@ description = "Stage 1 Unicode and obfuscation guards for TokenPolicy"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+unicode-normalization = "0.1"

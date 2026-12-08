@@ -25,3 +25,17 @@ thiserror = "2"
 
 [dev-dependencies]
 tuetoken-core = { path = "../tuetoken-core" }
+criterion = "0.5"
+
+[[bench]]
+name = "tokenpolicy_bench"
+path = "../../benches/tokenpolicy_bench.rs"
+harness = false
+
+[[example]]
+name = "basic_guard"
+path = "../../examples/basic_guard.rs"
+
+[[test]]
+name = "workspace_e2e"
+path = "../../tests/workspace_e2e.rs"

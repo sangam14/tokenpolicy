@@ -111,3 +111,55 @@ fn iter_vocab_and_token_bytes_expose_vocabulary() {
     );
     assert_eq!(tok.token_bytes(u32::MAX), None);
 }
+
+#[test]
+fn supports_sentencepiece_byte_fallback_and_metaspace() {
+    let mut vocab = serde_json::Map::new();
+    for b in 0u8..=255 {
+        vocab.insert(format!("<0x{b:02X}>"), serde_json::json!(b));
+    }
+    vocab.insert("▁".into(), serde_json::json!(256));
+    vocab.insert("h".into(), serde_json::json!(257));
+    vocab.insert("i".into(), serde_json::json!(258));
+    vocab.insert("▁hi".into(), serde_json::json!(259));
+    vocab.insert("▁h".into(), serde_json::json!(261));
+
+    let doc = serde_json::json!({
+        "version": "1.0",
+        "added_tokens": [
+            { "id": 260, "content": "<s>", "special": true }
+        ],
+        "normalizer": {
+            "type": "Sequence",
+            "normalizers": [
+                { "type": "Prepend", "prepend": "▁" },
+                { "type": "Replace", "pattern": { "String": " " }, "content": "▁" }
+            ]
+        },
+        "pre_tokenizer": null,
+        "decoder": {
+            "type": "Sequence",
+            "decoders": [
+                { "type": "Replace", "pattern": { "String": "▁" }, "content": " " },
+                { "type": "ByteFallback" },
+                { "type": "Strip", "content": " ", "start": 1, "stop": 0 }
+            ]
+        },
+        "model": {
+            "type": "BPE",
+            "byte_fallback": true,
+            "vocab": vocab,
+            "merges": [
+                ["▁", "h"],
+                ["▁h", "i"]
+            ]
+        }
+    });
+
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let tok = TueTokenizer::from_json_bytes(&bytes).unwrap();
+    let ids = tok.encode("hi!", false).unwrap();
+    assert_eq!(ids, vec![259, 33]);
+    let decoded = tok.decode(&ids, true).unwrap();
+    assert_eq!(decoded, "hi!");
+}
