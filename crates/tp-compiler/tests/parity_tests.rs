@@ -5,7 +5,8 @@ use tp_tokenizer::{Tokenizer, TueTokenAdapter};
 use tp_vm::{CompiledProgram, Vm, VmVerdict};
 use tuetoken_core::TueTokenizer;
 
-const MINI_JSON: &[u8] = include_bytes!("../../tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json");
+const MINI_JSON: &[u8] =
+    include_bytes!("../../tuetoken-core/tests/fixtures/mini_bpe_tokenizer.json");
 
 fn to_vm_verdict(v: Verdict) -> VmVerdict {
     match v {

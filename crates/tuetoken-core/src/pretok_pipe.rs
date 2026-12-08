@@ -93,7 +93,10 @@ pub enum SplitPattern {
     FastMachine(Pretok),
     /// Generic pre-tokenizer variant whose symbol branch does not absorb
     /// trailing `\r`/`\n` (e.g. Seed-Coder's ` ?[^\s\p{L}\p{N}\r\n]+`).
-    GenericNoNl { max_digits: u32, marks: bool },
+    GenericNoNl {
+        max_digits: u32,
+        marks: bool,
+    },
     /// DeepSeek/Dolphin stage-3 main split (`src/cjk.rs::split_main_stage`).
     CjkMain,
     /// Exact consecutive runs of `k` ASCII digits (`[0-9]`, `[0-9][0-9][0-9]`).
@@ -252,7 +255,11 @@ fn onig_to_fancy(pat: &str) -> String {
                             break;
                         }
                     }
-                } else if nc == b'x' && i + 2 <= n && b[i].is_ascii_hexdigit() && b[i + 1].is_ascii_hexdigit() {
+                } else if nc == b'x'
+                    && i + 2 <= n
+                    && b[i].is_ascii_hexdigit()
+                    && b[i + 1].is_ascii_hexdigit()
+                {
                     out.push(b[i] as char);
                     out.push(b[i + 1] as char);
                     i += 2;
@@ -361,7 +368,11 @@ fn onig_to_fancy(pat: &str) -> String {
         let atom_start = out.len();
         out.push(ch);
         i += ch.len_utf8();
-        last_atom_start = if matches!(ch, '|' | '^' | '$') { None } else { Some(atom_start) };
+        last_atom_start = if matches!(ch, '|' | '^' | '$') {
+            None
+        } else {
+            Some(atom_start)
+        };
     }
     out
 }
@@ -399,7 +410,10 @@ fn match_generic_no_nl(pat: &str) -> Option<(u32, bool)> {
     {
         (false, r)
     } else {
-        (true, rest.strip_prefix(r"[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|")?)
+        (
+            true,
+            rest.strip_prefix(r"[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|")?,
+        )
     };
     let (dig_part, rest) = rest.split_once('|')?;
     let max_digits = match dig_part {
@@ -441,7 +455,10 @@ fn is_non_ascii_bracket_atom(s: &str) -> bool {
             continue;
         }
         if b[i] == b'\\' {
-            if i + 6 <= b.len() && b[i + 1] == b'u' && b[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit()) {
+            if i + 6 <= b.len()
+                && b[i + 1] == b'u'
+                && b[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit())
+            {
                 let cp = u32::from_str_radix(&inner[i + 2..i + 6], 16).unwrap_or(0);
                 if cp < 0x80 {
                     return false;
@@ -501,7 +518,10 @@ fn infer_regex_guard(pat: &str) -> RegexGuard {
     }
     alts.push(&pat[start..]);
     let alt_needs_digit = |a: &str| {
-        let a = a.strip_prefix(r"\A").or_else(|| a.strip_prefix(r"\G")).unwrap_or(a);
+        let a = a
+            .strip_prefix(r"\A")
+            .or_else(|| a.strip_prefix(r"\G"))
+            .unwrap_or(a);
         a.starts_with(r"\p{Nd}") || a.starts_with(r"\p{N}") || a.starts_with("[0-9]")
     };
     if !alts.is_empty() && alts.iter().all(|&a| alt_needs_digit(a)) {
@@ -581,7 +601,11 @@ fn parse_stages(val: &Value, out: &mut Vec<PretokStage>) -> Result<(), String> {
             } else {
                 return Err("Split pattern must be Regex or String".to_string());
             };
-            out.push(PretokStage::Split { pattern, behavior, invert });
+            out.push(PretokStage::Split {
+                pattern,
+                behavior,
+                invert,
+            });
             Ok(())
         }
         "Digits" => {
@@ -606,7 +630,10 @@ fn parse_stages(val: &Value, out: &mut Vec<PretokStage>) -> Result<(), String> {
                 .get("use_regex")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            out.push(PretokStage::ByteLevel { add_prefix_space, use_regex });
+            out.push(PretokStage::ByteLevel {
+                add_prefix_space,
+                use_regex,
+            });
             Ok(())
         }
         "Metaspace" => {
@@ -625,7 +652,11 @@ fn parse_stages(val: &Value, out: &mut Vec<PretokStage>) -> Result<(), String> {
                 .unwrap_or('\u{2581}');
             let prepend_scheme = PrependScheme::from_json(val.get("prepend_scheme"))?;
             let split = val.get("split").and_then(|v| v.as_bool()).unwrap_or(true);
-            out.push(PretokStage::Metaspace { replacement, prepend_scheme, split });
+            out.push(PretokStage::Metaspace {
+                replacement,
+                prepend_scheme,
+                split,
+            });
             Ok(())
         }
         "Whitespace" => {
@@ -644,7 +675,11 @@ fn parse_stages(val: &Value, out: &mut Vec<PretokStage>) -> Result<(), String> {
 /// `(start, end, is_delim)` over a single piece, pushing resulting `(start, end)`
 /// byte spans into `out`.
 #[inline]
-fn apply_behavior(segs: &[(usize, usize, bool)], behavior: SplitBehavior, out: &mut Vec<(usize, usize)>) {
+fn apply_behavior(
+    segs: &[(usize, usize, bool)],
+    behavior: SplitBehavior,
+    out: &mut Vec<(usize, usize)>,
+) {
     match behavior {
         SplitBehavior::Removed => {
             for &(s, e, is_delim) in segs {
@@ -909,12 +944,7 @@ fn split_punct_contiguous(sub: &str, base: usize, out: &mut Vec<(usize, usize)>)
 
 /// Zero-copy raw-byte `Digits` splitter after `ByteLevel(add_prefix_space=false)`.
 #[inline]
-fn split_post_bl_digits(
-    b: &[u8],
-    base: usize,
-    individual: bool,
-    out: &mut Vec<(usize, usize)>,
-) {
+fn split_post_bl_digits(b: &[u8], base: usize, individual: bool, out: &mut Vec<(usize, usize)>) {
     let n = b.len();
     if n == 0 {
         return;
@@ -1103,7 +1133,11 @@ fn apply_stage_slice_bytes(
         PretokStage::PostBlDigits { individual_digits } => {
             split_post_bl_digits(sub_bytes, base, *individual_digits, out);
         }
-        PretokStage::Split { pattern: SplitPattern::AsciiDigitRun(k), behavior, invert } => {
+        PretokStage::Split {
+            pattern: SplitPattern::AsciiDigitRun(k),
+            behavior,
+            invert,
+        } => {
             split_ascii_digit_run_bytes(sub_bytes, base, *k, *behavior, *invert, segs, out);
         }
         _ => {
@@ -1124,7 +1158,11 @@ fn apply_stage_slice(
     out: &mut Vec<(usize, usize)>,
 ) {
     match stage {
-        PretokStage::Split { pattern, behavior, invert } => match pattern {
+        PretokStage::Split {
+            pattern,
+            behavior,
+            invert,
+        } => match pattern {
             SplitPattern::FastMachine(kind) => {
                 let b = sub.as_bytes();
                 let n = b.len();
@@ -1140,7 +1178,8 @@ fn apply_stage_slice(
                 let n = b.len();
                 let mut pos = 0usize;
                 while pos < n {
-                    let end = crate::pretok::next_chunk_end_generic_no_nl(b, pos, *max_digits, *marks);
+                    let end =
+                        crate::pretok::next_chunk_end_generic_no_nl(b, pos, *max_digits, *marks);
                     out.push((base + pos, base + end));
                     pos = end;
                 }
@@ -1159,7 +1198,9 @@ fn apply_stage_slice(
                     RegexGuard::None => false,
                     RegexGuard::NonAsciiOnly => sub.is_ascii(),
                     RegexGuard::NeedsDigit => sub.bytes().all(|b| b < 0x80 && !b.is_ascii_digit()),
-                    RegexGuard::NeedsWs => sub.bytes().all(|b| b < 0x80 && !b.is_ascii_whitespace()),
+                    RegexGuard::NeedsWs => {
+                        sub.bytes().all(|b| b < 0x80 && !b.is_ascii_whitespace())
+                    }
                 };
                 if skip {
                     emit_no_match(base, sub.len(), *behavior, *invert, out);
@@ -1262,11 +1303,16 @@ impl PretokPipe {
         for st in &mut rewritten {
             if seen_bl {
                 match st {
-                    PretokStage::Split { pattern: SplitPattern::AsciiDigitRun(_), .. } => {
+                    PretokStage::Split {
+                        pattern: SplitPattern::AsciiDigitRun(_),
+                        ..
+                    } => {
                         // Exact ByteLevel bijection: `b'0'..=b'9'` <-> `'0'..='9'`.
                     }
                     PretokStage::Digits { individual_digits } => {
-                        *st = PretokStage::PostBlDigits { individual_digits: *individual_digits };
+                        *st = PretokStage::PostBlDigits {
+                            individual_digits: *individual_digits,
+                        };
                         split_utf8 = true;
                     }
                     _ => {
@@ -1281,7 +1327,9 @@ impl PretokPipe {
                 break;
             }
             match st {
-                PretokStage::ByteLevel { add_prefix_space, .. } => {
+                PretokStage::ByteLevel {
+                    add_prefix_space, ..
+                } => {
                     seen_bl = true;
                     if *add_prefix_space {
                         slice_only = false;
@@ -1305,7 +1353,10 @@ impl PretokPipe {
             let mut compacted = Vec::with_capacity(rewritten.len());
             for st in rewritten {
                 match &st {
-                    PretokStage::ByteLevel { add_prefix_space: false, use_regex: false } => {
+                    PretokStage::ByteLevel {
+                        add_prefix_space: false,
+                        use_regex: false,
+                    } => {
                         continue;
                     }
                     PretokStage::Split {
@@ -1343,8 +1394,15 @@ impl PretokPipe {
             && stages.iter().all(|st| match st {
                 PretokStage::Punctuation { .. } => true,
                 PretokStage::Digits { .. } | PretokStage::PostBlDigits { .. } => true,
-                PretokStage::ByteLevel { add_prefix_space: false, .. } => true,
-                PretokStage::Split { pattern, behavior, invert } => match pattern {
+                PretokStage::ByteLevel {
+                    add_prefix_space: false,
+                    ..
+                } => true,
+                PretokStage::Split {
+                    pattern,
+                    behavior,
+                    invert,
+                } => match pattern {
                     SplitPattern::FastMachine(_)
                     | SplitPattern::GenericNoNl { .. }
                     | SplitPattern::CjkMain => {
@@ -1366,7 +1424,11 @@ impl PretokPipe {
                 },
                 _ => false,
             });
-        Ok(Some(PretokPipe { stages, slice_only, nl_letter_splittable }))
+        Ok(Some(PretokPipe {
+            stages,
+            slice_only,
+            nl_letter_splittable,
+        }))
     }
 
     /// True if this pipeline only slices the original `&str` without mutating
@@ -1388,7 +1450,12 @@ impl PretokPipe {
     /// metaspace chunk-splitting optimization).
     pub fn single_unsplit_metaspace(&self) -> Option<char> {
         if self.stages.len() == 1 {
-            if let PretokStage::Metaspace { replacement, split: false, .. } = self.stages[0] {
+            if let PretokStage::Metaspace {
+                replacement,
+                split: false,
+                ..
+            } = self.stages[0]
+            {
                 return Some(replacement);
             }
         }
@@ -1399,8 +1466,11 @@ impl PretokPipe {
     /// return its prepend scheme (`1 = always`, `2 = first`, `3 = never`).
     pub fn single_unsplit_u2581_prepend(&self) -> Option<u8> {
         if self.stages.len() == 1 {
-            if let PretokStage::Metaspace { replacement: '\u{2581}', split: false, prepend_scheme } =
-                self.stages[0]
+            if let PretokStage::Metaspace {
+                replacement: '\u{2581}',
+                split: false,
+                prepend_scheme,
+            } = self.stages[0]
             {
                 return Some(match prepend_scheme {
                     PrependScheme::Always => 1,
@@ -1414,7 +1484,13 @@ impl PretokPipe {
 
     /// Zero-copy byte ranges for `slice_only` pipelines over `bytes[win_start..win_end]`,
     /// reusing `ps` and producing absolute offsets in `win_start..win_end`.
-    fn chunk_ranges_window(&self, full_bytes: &[u8], win_start: usize, win_end: usize, ps: &mut PipeScratch) {
+    fn chunk_ranges_window(
+        &self,
+        full_bytes: &[u8],
+        win_start: usize,
+        win_end: usize,
+        ps: &mut PipeScratch,
+    ) {
         debug_assert!(self.slice_only);
         ps.cur_spans.clear();
         if win_start >= win_end {
@@ -1536,7 +1612,10 @@ impl PretokPipe {
 
         for (si, st) in self.stages.iter().enumerate() {
             match st {
-                PretokStage::ByteLevel { add_prefix_space, use_regex } => {
+                PretokStage::ByteLevel {
+                    add_prefix_space,
+                    use_regex,
+                } => {
                     let need_bl_chars = si < last_idx;
                     let encode_bl = need_bl_chars && !in_bytelevel;
                     if !*add_prefix_space && !encode_bl {
@@ -1596,7 +1675,11 @@ impl PretokPipe {
                         in_bytelevel = true;
                     }
                 }
-                PretokStage::Metaspace { replacement, prepend_scheme, split } => {
+                PretokStage::Metaspace {
+                    replacement,
+                    prepend_scheme,
+                    split,
+                } => {
                     let mut rep_buf = [0u8; 4];
                     let rep_str = replacement.encode_utf8(&mut rep_buf);
                     ps.nxt_buf.clear();
@@ -1649,7 +1732,13 @@ impl PretokPipe {
                 _ => {
                     ps.nxt_spans.clear();
                     for &(a, b) in &ps.cur_spans {
-                        apply_stage_slice(st, &ps.cur_buf[a..b], a, &mut ps.segs, &mut ps.nxt_spans);
+                        apply_stage_slice(
+                            st,
+                            &ps.cur_buf[a..b],
+                            a,
+                            &mut ps.segs,
+                            &mut ps.nxt_spans,
+                        );
                     }
                     std::mem::swap(&mut ps.cur_spans, &mut ps.nxt_spans);
                 }
@@ -1705,7 +1794,10 @@ mod tests {
         };
         let s = "..a..b!c!";
         assert_eq!(run_strs(mk("Removed", false), s), vec!["a", "b", "c"]);
-        assert_eq!(run_strs(mk("Removed", true), s), vec![".", ".", ".", ".", "!", "!"]);
+        assert_eq!(
+            run_strs(mk("Removed", true), s),
+            vec![".", ".", ".", ".", "!", "!"]
+        );
         assert_eq!(
             run_strs(mk("Isolated", false), s),
             vec![".", ".", "a", ".", ".", "b", "!", "c", "!"]
@@ -1740,11 +1832,17 @@ mod tests {
             vec!["a", "...", "b", "!?", " c"]
         );
         assert_eq!(
-            run_strs(json!({"type": "Punctuation", "behavior": "MergedWithPrevious"}), s),
+            run_strs(
+                json!({"type": "Punctuation", "behavior": "MergedWithPrevious"}),
+                s
+            ),
             vec!["a.", ".", ".", "b!", "?", " c"]
         );
         assert_eq!(
-            run_strs(json!({"type": "Punctuation", "behavior": "MergedWithNext"}), s),
+            run_strs(
+                json!({"type": "Punctuation", "behavior": "MergedWithNext"}),
+                s
+            ),
             vec!["a", ".", ".", ".b", "!", "? c"]
         );
     }
@@ -1764,7 +1862,10 @@ mod tests {
         assert_eq!(run_strs(cfg.clone(), "1234"), vec!["1", "234"]);
         assert_eq!(run_strs(cfg.clone(), "12345"), vec!["12", "345"]);
         assert_eq!(run_strs(cfg.clone(), "123456"), vec!["123", "456"]);
-        assert_eq!(run_strs(cfg.clone(), "a1234567b"), vec!["a", "1", "234", "567", "b"]);
+        assert_eq!(
+            run_strs(cfg.clone(), "a1234567b"),
+            vec!["a", "1", "234", "567", "b"]
+        );
         let long = "1".repeat(515);
         let parts = run_strs(cfg, &long);
         assert_eq!(parts[0], "11");
@@ -1833,14 +1934,30 @@ mod tests {
         let re = fancy_regex::Regex::new(seed_pat).unwrap();
         let mut segs = Vec::new();
         let mut want = Vec::new();
-        split_by_regex(sample, 0, &re, SplitBehavior::Isolated, false, &mut segs, &mut want);
+        split_by_regex(
+            sample,
+            0,
+            &re,
+            SplitBehavior::Isolated,
+            false,
+            &mut segs,
+            &mut want,
+        );
         let pipe = PretokPipe::from_json(&json!({"type": "Split", "pattern": {"Regex": seed_pat}, "behavior": "Isolated", "invert": false})).unwrap().unwrap();
         assert_eq!(pipe.chunk_ranges(sample), want);
 
         // 2. CJK_MAIN_REGEX vs fancy-regex
         let re_cjk = fancy_regex::Regex::new(CJK_MAIN_REGEX).unwrap();
         want.clear();
-        split_by_regex(sample, 0, &re_cjk, SplitBehavior::Isolated, false, &mut segs, &mut want);
+        split_by_regex(
+            sample,
+            0,
+            &re_cjk,
+            SplitBehavior::Isolated,
+            false,
+            &mut segs,
+            &mut want,
+        );
         let pipe_cjk = PretokPipe::from_json(&json!({"type": "Split", "pattern": {"Regex": CJK_MAIN_REGEX}, "behavior": "Isolated", "invert": false})).unwrap().unwrap();
         assert_eq!(pipe_cjk.chunk_ranges(sample), want);
 
@@ -1858,7 +1975,11 @@ mod tests {
                     want.clear();
                     split_by_regex(sample, 0, &re_p, beh, inv, &mut segs, &mut want);
                     let p = PretokPipe::from_json(&json!({"type": "Split", "pattern": {"Regex": pat}, "behavior": bstr, "invert": inv})).unwrap().unwrap();
-                    assert_eq!(p.chunk_ranges(sample), want, "pat={pat} beh={bstr} inv={inv}");
+                    assert_eq!(
+                        p.chunk_ranges(sample),
+                        want,
+                        "pat={pat} beh={bstr} inv={inv}"
+                    );
                 }
             }
         }
@@ -1868,7 +1989,10 @@ mod tests {
     fn onig_to_fancy_edge_cases() {
         assert_eq!(onig_to_fancy(r"\x20{3}+"), r"(?:\x20{3})+");
         assert_eq!(onig_to_fancy(r"\u0041{2}*"), r"(?:\u0041{2})*");
-        assert_eq!(onig_to_fancy(r"[[:alpha:]0-9]{3}+"), r"(?:[[:alpha:]0-9]{3})+");
+        assert_eq!(
+            onig_to_fancy(r"[[:alpha:]0-9]{3}+"),
+            r"(?:[[:alpha:]0-9]{3})+"
+        );
         assert_eq!(onig_to_fancy(r"\p{Nd}{,3}+"), r"(?:\p{Nd}{,3})+");
         assert_eq!(onig_to_fancy(r"\p{Nd}{1,3}?"), r"\p{Nd}{1,3}?");
     }

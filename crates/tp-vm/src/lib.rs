@@ -168,7 +168,15 @@ impl Vm {
                     }
                 }
                 Instruction::CheckMaxBytes { limit, action } => {
-                    Self::check_max_bytes(2, &working, *limit, *action, &mut blocked, &mut warned, &mut findings);
+                    Self::check_max_bytes(
+                        2,
+                        &working,
+                        *limit,
+                        *action,
+                        &mut blocked,
+                        &mut warned,
+                        &mut findings,
+                    );
                     pc += 1;
                 }
                 Instruction::CheckMaxTokens { limit, action } => {
@@ -180,7 +188,15 @@ impl Vm {
                         }
                     };
                     last_token_count = Some(ids.len());
-                    Self::check_max_tokens(2, ids.len(), *limit, *action, &mut blocked, &mut warned, &mut findings);
+                    Self::check_max_tokens(
+                        2,
+                        ids.len(),
+                        *limit,
+                        *action,
+                        &mut blocked,
+                        &mut warned,
+                        &mut findings,
+                    );
                     pc += 1;
                 }
                 Instruction::CheckSpecialTokens => {
@@ -472,8 +488,9 @@ impl Vm {
         if !hit_tokens.is_empty() {
             match prog.special_tokens_action {
                 Action::Sanitize if allow_sanitize && !*blocked => {
-                    let (stripped, edits) =
-                        compiled.special_auto.replace_all_with_edits(working, |_| "");
+                    let (stripped, edits) = compiled
+                        .special_auto
+                        .replace_all_with_edits(working, |_| "");
                     if stripped != *working {
                         let shift_edits: Vec<_> = edits
                             .iter()
@@ -522,7 +539,10 @@ impl Vm {
                 stage,
                 rule_id: "special_tokens".into(),
                 action: prog.special_tokens_action,
-                message: format!("Detected restricted special token(s): {}", hit_tokens.join(", ")),
+                message: format!(
+                    "Detected restricted special token(s): {}",
+                    hit_tokens.join(", ")
+                ),
             });
         }
         modified
@@ -583,18 +603,22 @@ impl Vm {
             }
         }
         if any_sanitize {
-            let (next, edits) = compiled.literal_auto.replace_all_with_edits(working, |idx| {
-                let rule = &prog.literal_rules[idx];
-                if rule.action == Action::Sanitize {
-                    rule.replacement.as_deref().unwrap_or("[REDACTED]")
-                } else {
-                    rule.pattern.as_str()
-                }
-            });
+            let (next, edits) = compiled
+                .literal_auto
+                .replace_all_with_edits(working, |idx| {
+                    let rule = &prog.literal_rules[idx];
+                    if rule.action == Action::Sanitize {
+                        rule.replacement.as_deref().unwrap_or("[REDACTED]")
+                    } else {
+                        rule.pattern.as_str()
+                    }
+                });
             if next != *working {
                 let shift_edits: Vec<_> = edits
                     .iter()
-                    .filter(|&&(idx, _, _, _, _)| prog.literal_rules[idx].action == Action::Sanitize)
+                    .filter(|&&(idx, _, _, _, _)| {
+                        prog.literal_rules[idx].action == Action::Sanitize
+                    })
                     .map(|&(_, os, oe, ns, ne)| (os, oe, ns, ne))
                     .collect();
                 remap_annotations_after_edits(annotations, &shift_edits);
@@ -647,8 +671,9 @@ impl Vm {
             match rule.action {
                 Action::Sanitize if can_regex_sanitize => {
                     let repl = rule.replacement.as_deref().unwrap_or("[REDACTED]");
-                    let (next, edits) =
-                        compiled.regex_auto.replace_index_with_edits(working, idx, repl);
+                    let (next, edits) = compiled
+                        .regex_auto
+                        .replace_index_with_edits(working, idx, repl);
                     if next != *working {
                         remap_annotations_after_edits(annotations, &edits);
                         if let Some(ref mut prov) = working_prov {

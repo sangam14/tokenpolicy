@@ -280,8 +280,14 @@ fn parse_stages(val: &Value, out: &mut Vec<NormStage>) -> Result<(), String> {
             Ok(())
         }
         "Strip" => {
-            let left = val.get("strip_left").and_then(|v| v.as_bool()).unwrap_or(true);
-            let right = val.get("strip_right").and_then(|v| v.as_bool()).unwrap_or(true);
+            let left = val
+                .get("strip_left")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let right = val
+                .get("strip_right")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             if left || right {
                 out.push(NormStage::Strip { left, right });
             }
@@ -308,12 +314,15 @@ fn parse_stages(val: &Value, out: &mut Vec<NormStage>) -> Result<(), String> {
                 .ok_or_else(|| "Replace(missing pattern)".to_string())?;
             if let Some(s) = pat.get("String").and_then(|v| v.as_str()) {
                 if !s.is_empty() {
-                    out.push(NormStage::ReplaceStr { from: s.to_string(), to });
+                    out.push(NormStage::ReplaceStr {
+                        from: s.to_string(),
+                        to,
+                    });
                 }
                 Ok(())
             } else if let Some(r) = pat.get("Regex").and_then(|v| v.as_str()) {
-                let re = fancy_regex::Regex::new(r)
-                    .map_err(|e| format!("Replace(Regex {r:?}: {e})"))?;
+                let re =
+                    fancy_regex::Regex::new(r).map_err(|e| format!("Replace(Regex {r:?}: {e})"))?;
                 out.push(NormStage::ReplaceRe { re, to });
                 Ok(())
             } else {
@@ -339,7 +348,11 @@ impl Normalizer {
         let ascii_identity = stages
             .iter()
             .all(|s| matches!(s, NormStage::Unicode(_) | NormStage::StripAccents));
-        Ok(Normalizer { stages, fast_unicode, ascii_identity })
+        Ok(Normalizer {
+            stages,
+            fast_unicode,
+            ascii_identity,
+        })
     }
 
     /// True when the normalizer is a no-op (null or empty Sequence).
@@ -414,7 +427,10 @@ impl Normalizer {
                     cur = Cow::Owned(cur.to_lowercase());
                 }
                 NormStage::StripAccents => {
-                    if cur.chars().any(|c| crate::unicode::is_mark_nonspacing(c as u32)) {
+                    if cur
+                        .chars()
+                        .any(|c| crate::unicode::is_mark_nonspacing(c as u32))
+                    {
                         let s: String = cur
                             .chars()
                             .filter(|&c| !crate::unicode::is_mark_nonspacing(c as u32))
@@ -471,7 +487,9 @@ mod tests {
     use serde_json::json;
 
     fn lcg(s: &mut u64) -> u64 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         *s >> 33
     }
 
@@ -486,7 +504,9 @@ mod tests {
         let mut seed = 42u64;
         for _ in 0..20000 {
             let len = (lcg(&mut seed) % 24) as usize;
-            let s: String = (0..len).map(|_| pool[(lcg(&mut seed) as usize) % pool.len()]).collect();
+            let s: String = (0..len)
+                .map(|_| pool[(lcg(&mut seed) as usize) % pool.len()])
+                .collect();
             for form in 1..=4u8 {
                 let mut want = String::new();
                 full(form, &s, &mut want);
@@ -507,7 +527,10 @@ mod tests {
             ]
         }))
         .unwrap();
-        assert_eq!(n.apply("Hello   \t\n WORLD  Cafe\u{0301}"), "hello world café");
+        assert_eq!(
+            n.apply("Hello   \t\n WORLD  Cafe\u{0301}"),
+            "hello world café"
+        );
 
         // Prepend on empty stays empty (HF semantics)
         let sp = Normalizer::from_json(&json!({
@@ -548,7 +571,9 @@ mod tests {
         let mut buf = [0u8; 4];
         let mut safe_count = 0usize;
         for cp in 0x80u32..=0x10FFFF {
-            let Some(ch) = char::from_u32(cp) else { continue };
+            let Some(ch) = char::from_u32(cp) else {
+                continue;
+            };
             let s = ch.encode_utf8(&mut buf);
             if is_nfc_safe_run(s.as_bytes()) {
                 safe_count += 1;
@@ -574,6 +599,9 @@ mod tests {
                 }
             }
         }
-        assert!(safe_count > 40_000, "unexpectedly small safe_count={safe_count}");
+        assert!(
+            safe_count > 40_000,
+            "unexpectedly small safe_count={safe_count}"
+        );
     }
 }

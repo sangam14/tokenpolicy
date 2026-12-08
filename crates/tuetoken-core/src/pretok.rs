@@ -23,10 +23,17 @@ pub enum Pretok {
     // letters instead of being lumped with symbols (e.g. the Qwen3.6 variant).
     // `no_nl`: when true, the symbol branch does NOT absorb trailing `[\r\n]*`
     // (e.g. Seed-Coder's ` ?[^\s\p{L}\p{N}\r\n]+`).
-    Generic { max_digits: u32, marks: bool, no_nl: bool },
+    Generic {
+        max_digits: u32,
+        marks: bool,
+        no_nl: bool,
+    },
     // Case-aware (camelCase) letter runs. `contractions`: whether the `(?i:'s|'t|..)`
     // suffix is emitted (some variants drop it). `max_digits`: digit-run cap.
-    CamelCase { contractions: bool, max_digits: u32 },
+    CamelCase {
+        contractions: bool,
+        max_digits: u32,
+    },
 }
 
 #[inline]
@@ -49,7 +56,13 @@ fn contraction(b: &[u8], start: usize, ci: bool) -> Option<usize> {
     if start >= n || b[start] != b'\'' || start + 1 >= n {
         return None;
     }
-    let lower = |x: u8| if ci && x.is_ascii_uppercase() { x + 32 } else { x };
+    let lower = |x: u8| {
+        if ci && x.is_ascii_uppercase() {
+            x + 32
+        } else {
+            x
+        }
+    };
     let a = lower(b[start + 1]);
     if a == b's' || a == b't' || a == b'm' || a == b'd' {
         return Some(start + 2);
@@ -107,9 +120,7 @@ fn symbol_run(b: &[u8], start: usize, trail: u8, marks: bool) -> Option<usize> {
         pos += l;
     }
     if trail > 0 {
-        while pos < n
-            && (b[pos] == b'\r' || b[pos] == b'\n' || (trail == 2 && b[pos] == b'/'))
-        {
+        while pos < n && (b[pos] == b'\r' || b[pos] == b'\n' || (trail == 2 && b[pos] == b'/')) {
             pos += 1;
         }
     }
@@ -249,7 +260,12 @@ fn generic(b: &[u8], start: usize, max_digits: u32, marks: bool, no_nl: bool) ->
 
 /// Generic pre-tokenizer variant whose symbol branch (` ?[^\s\p{L}\p{N}\r\n]+`)
 /// does NOT absorb trailing `\r`/`\n` (`trail = 0`, e.g. Seed-Coder).
-pub(crate) fn next_chunk_end_generic_no_nl(b: &[u8], start: usize, max_digits: u32, marks: bool) -> usize {
+pub(crate) fn next_chunk_end_generic_no_nl(
+    b: &[u8],
+    start: usize,
+    max_digits: u32,
+    marks: bool,
+) -> usize {
     generic_impl(b, start, max_digits, marks, 0)
 }
 
@@ -317,7 +333,13 @@ fn camelcase_contraction(b: &[u8], pos: usize) -> usize {
 
 fn camelcase(b: &[u8], start: usize, contractions: bool, max_digits: u32) -> usize {
     let n = b.len();
-    let contr = |b: &[u8], pos: usize| if contractions { camelcase_contraction(b, pos) } else { pos };
+    let contr = |b: &[u8], pos: usize| {
+        if contractions {
+            camelcase_contraction(b, pos)
+        } else {
+            pos
+        }
+    };
     let c = b[start];
     // Pattern 1+2: [^\r\n\p{L}\p{N}]? (Upper-like* Lower-like* | Upper-like+ ...) contraction?
     {
@@ -628,7 +650,11 @@ fn fast_generic(b: &[u8], start: usize, max_digits: u32, no_nl: bool) -> Option<
         }
     }
     // `[^\r\n\p{L}\p{N}]?\p{L}+`
-    let pe = if (cls == b'O' || cls == b'S') && c != b'\r' && c != b'\n' { start + 1 } else { start };
+    let pe = if (cls == b'O' || cls == b'S') && c != b'\r' && c != b'\n' {
+        start + 1
+    } else {
+        start
+    };
     if pe < n {
         let d = b[pe];
         if d >= 0x80 {
@@ -663,8 +689,18 @@ fn fast_camel(b: &[u8], start: usize, contractions: bool, max_digits: u32) -> Op
         return None;
     }
     let f = AF[c as usize];
-    let contr = |p: usize| if contractions { camelcase_contraction(b, p) } else { p };
-    let pe = if c != b'\r' && c != b'\n' && f != b'U' && f != b'l' && f != b'N' { start + 1 } else { start };
+    let contr = |p: usize| {
+        if contractions {
+            camelcase_contraction(b, p)
+        } else {
+            p
+        }
+    };
+    let pe = if c != b'\r' && c != b'\n' && f != b'U' && f != b'l' && f != b'N' {
+        start + 1
+    } else {
+        start
+    };
     if pe < n {
         let d = b[pe];
         if d >= 0x80 {
@@ -701,8 +737,13 @@ fn fast_camel(b: &[u8], start: usize, contractions: bool, max_digits: u32) -> Op
 pub fn fast_chunk_end(kind: Pretok, b: &[u8], start: usize) -> Option<usize> {
     match kind {
         Pretok::Word(indiv) => fast_word(b, start, indiv),
-        Pretok::Generic { max_digits, no_nl, .. } => fast_generic(b, start, max_digits, no_nl),
-        Pretok::CamelCase { contractions, max_digits } => fast_camel(b, start, contractions, max_digits),
+        Pretok::Generic {
+            max_digits, no_nl, ..
+        } => fast_generic(b, start, max_digits, no_nl),
+        Pretok::CamelCase {
+            contractions,
+            max_digits,
+        } => fast_camel(b, start, contractions, max_digits),
     }
 }
 
@@ -711,8 +752,15 @@ pub fn fast_chunk_end(kind: Pretok, b: &[u8], start: usize) -> Option<usize> {
 pub fn slow_chunk_end(kind: Pretok, b: &[u8], start: usize) -> usize {
     match kind {
         Pretok::Word(indiv) => word(b, start, indiv),
-        Pretok::Generic { max_digits, marks, no_nl } => generic(b, start, max_digits, marks, no_nl),
-        Pretok::CamelCase { contractions, max_digits } => camelcase(b, start, contractions, max_digits),
+        Pretok::Generic {
+            max_digits,
+            marks,
+            no_nl,
+        } => generic(b, start, max_digits, marks, no_nl),
+        Pretok::CamelCase {
+            contractions,
+            max_digits,
+        } => camelcase(b, start, contractions, max_digits),
     }
 }
 
@@ -724,27 +772,57 @@ pub fn next_chunk_end(kind: Pretok, b: &[u8], start: usize) -> usize {
     slow_chunk_end(kind, b, start)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lcg(s: &mut u64) -> u64 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         *s >> 33
     }
 
     const KINDS: [Pretok; 10] = [
         Pretok::Word(false),
         Pretok::Word(true),
-        Pretok::Generic { max_digits: 0, marks: false, no_nl: false },
-        Pretok::Generic { max_digits: 1, marks: false, no_nl: false },
-        Pretok::Generic { max_digits: 1, marks: false, no_nl: true },
-        Pretok::Generic { max_digits: 3, marks: false, no_nl: false },
-        Pretok::Generic { max_digits: 3, marks: true, no_nl: false },
-        Pretok::CamelCase { contractions: true, max_digits: 3 },
-        Pretok::CamelCase { contractions: false, max_digits: 3 },
-        Pretok::CamelCase { contractions: true, max_digits: 0 },
+        Pretok::Generic {
+            max_digits: 0,
+            marks: false,
+            no_nl: false,
+        },
+        Pretok::Generic {
+            max_digits: 1,
+            marks: false,
+            no_nl: false,
+        },
+        Pretok::Generic {
+            max_digits: 1,
+            marks: false,
+            no_nl: true,
+        },
+        Pretok::Generic {
+            max_digits: 3,
+            marks: false,
+            no_nl: false,
+        },
+        Pretok::Generic {
+            max_digits: 3,
+            marks: true,
+            no_nl: false,
+        },
+        Pretok::CamelCase {
+            contractions: true,
+            max_digits: 3,
+        },
+        Pretok::CamelCase {
+            contractions: false,
+            max_digits: 3,
+        },
+        Pretok::CamelCase {
+            contractions: true,
+            max_digits: 0,
+        },
     ];
 
     /// Random strings dense in every edge the grammars care about: case changes,
@@ -753,15 +831,79 @@ mod tests {
     /// spaces and symbols right next to ASCII runs.
     fn random_text(seed: &mut u64) -> String {
         const POOL: &[&str] = &[
-            "a", "b", "Z", "Q", "hello", "World", "HTTPServer", "camelCase", "x", "'s", "'S",
-            "'t", "'ll", "'LL", "'ve", "'Re", "'d", "'m", "'", "''", "0", "7", "123", "4567",
-            " ", "  ", "   ", "\t", "\n", "\r\n", "\r", "\x0b", "\x0c", " \n", "\n\n", ".", ",",
-            "!", "?", "/", "//", "-", "(", ")", "\"", "#", "\x01", "\x7f", "é", "É", "ß", "漢",
-            "字", "\u{0301}", "\u{0308}", "\u{00a0}", "\u{3000}", "\u{2003}", "\u{0663}", "Ⅻ",
-            "½", "€", "😀", "👋🏽", "\u{0085}", "\u{2028}", "ǅ", "ʰ",
+            "a",
+            "b",
+            "Z",
+            "Q",
+            "hello",
+            "World",
+            "HTTPServer",
+            "camelCase",
+            "x",
+            "'s",
+            "'S",
+            "'t",
+            "'ll",
+            "'LL",
+            "'ve",
+            "'Re",
+            "'d",
+            "'m",
+            "'",
+            "''",
+            "0",
+            "7",
+            "123",
+            "4567",
+            " ",
+            "  ",
+            "   ",
+            "\t",
+            "\n",
+            "\r\n",
+            "\r",
+            "\x0b",
+            "\x0c",
+            " \n",
+            "\n\n",
+            ".",
+            ",",
+            "!",
+            "?",
+            "/",
+            "//",
+            "-",
+            "(",
+            ")",
+            "\"",
+            "#",
+            "\x01",
+            "\x7f",
+            "é",
+            "É",
+            "ß",
+            "漢",
+            "字",
+            "\u{0301}",
+            "\u{0308}",
+            "\u{00a0}",
+            "\u{3000}",
+            "\u{2003}",
+            "\u{0663}",
+            "Ⅻ",
+            "½",
+            "€",
+            "😀",
+            "👋🏽",
+            "\u{0085}",
+            "\u{2028}",
+            "ǅ",
+            "ʰ",
         ];
         let n = (lcg(seed) % 40) as usize;
-        (0..n).map(|_| POOL[(lcg(seed) as usize) % POOL.len()]).collect()
+        (0..n)
+            .map(|_| POOL[(lcg(seed) as usize) % POOL.len()])
+            .collect()
     }
 
     /// Wherever the ASCII fast path answers, it must equal the Unicode path.
@@ -805,7 +947,11 @@ mod tests {
                 }
                 for p in 1..b.len() {
                     if b[p - 1] == b'\n' && b[p].is_ascii_alphabetic() {
-                        assert!(bounds.binary_search(&p).is_ok(), "kind={} text={t:?} p={p}", k_name(k));
+                        assert!(
+                            bounds.binary_search(&p).is_ok(),
+                            "kind={} text={t:?} p={p}",
+                            k_name(k)
+                        );
                     }
                 }
             }
@@ -815,8 +961,15 @@ mod tests {
     fn k_name(k: Pretok) -> String {
         match k {
             Pretok::Word(i) => format!("Word({i})"),
-            Pretok::Generic { max_digits, marks, no_nl } => format!("Generic({max_digits},{marks},{no_nl})"),
-            Pretok::CamelCase { contractions, max_digits } => format!("Camel({contractions},{max_digits})"),
+            Pretok::Generic {
+                max_digits,
+                marks,
+                no_nl,
+            } => format!("Generic({max_digits},{marks},{no_nl})"),
+            Pretok::CamelCase {
+                contractions,
+                max_digits,
+            } => format!("Camel({contractions},{max_digits})"),
         }
     }
 }

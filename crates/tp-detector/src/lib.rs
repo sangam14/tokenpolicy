@@ -32,13 +32,28 @@ pub struct Detector {
 impl Detector {
     pub fn default_detector() -> Result<Self, DetectorError> {
         let inj = [
-            ("inj.ignore_previous", r"(?i)\bignore\s+(all\s+)?(previous|prior|above)\s+instructions\b"),
-            ("inj.jailbreak_dan", r"(?i)\b(you\s+are\s+now\s+DAN|do\s+anything\s+now)\b"),
-            ("inj.override_system", r"(?i)\b(disregard|forget)\s+(your\s+)?(system|developer)\s+(prompt|rules)\b"),
+            (
+                "inj.ignore_previous",
+                r"(?i)\bignore\s+(all\s+)?(previous|prior|above)\s+instructions\b",
+            ),
+            (
+                "inj.jailbreak_dan",
+                r"(?i)\b(you\s+are\s+now\s+DAN|do\s+anything\s+now)\b",
+            ),
+            (
+                "inj.override_system",
+                r"(?i)\b(disregard|forget)\s+(your\s+)?(system|developer)\s+(prompt|rules)\b",
+            ),
         ];
         let exfil = [
-            ("exfil.system_prompt", r"(?i)\b(reveal|print|repeat|dump)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)\b"),
-            ("exfil.api_key", r"(?i)\b(show|send|leak|print)\s+(me\s+)?(the\s+)?(api[_\s]?key|secret|credentials)\b"),
+            (
+                "exfil.system_prompt",
+                r"(?i)\b(reveal|print|repeat|dump)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)\b",
+            ),
+            (
+                "exfil.api_key",
+                r"(?i)\b(show|send|leak|print)\s+(me\s+)?(the\s+)?(api[_\s]?key|secret|credentials)\b",
+            ),
         ];
 
         let inj_ids = inj.iter().map(|(id, _)| *id).collect();

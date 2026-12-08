@@ -62,9 +62,22 @@ pub struct FastAddedToken {
 }
 
 const KNOWN_TOKS: &[&str] = &[
-    "<pad>", "[PAD]", "<|pad|>", "<|endoftext|>", "<s>", "</s>",
-    "[CLS]", "[SEP]", "<unk>", "[UNK]", "<mask>", "[MASK]",
-    "<|begin_of_text|>", "<|end_of_text|>", "<|im_start|>", "<|im_end|>",
+    "<pad>",
+    "[PAD]",
+    "<|pad|>",
+    "<|endoftext|>",
+    "<s>",
+    "</s>",
+    "[CLS]",
+    "[SEP]",
+    "<unk>",
+    "[UNK]",
+    "<mask>",
+    "[MASK]",
+    "<|begin_of_text|>",
+    "<|end_of_text|>",
+    "<|im_start|>",
+    "<|im_end|>",
 ];
 
 #[inline(always)]
@@ -137,10 +150,15 @@ fn skip_json_value(b: &[u8], i: usize) -> Option<usize> {
                     _ => unreachable!(),
                 }
             }
-            if depth == 0 { Some(i) } else { None }
+            if depth == 0 {
+                Some(i)
+            } else {
+                None
+            }
         }
         _ => {
-            while i < b.len() && !matches!(b[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+            while i < b.len() && !matches!(b[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+            {
                 i += 1;
             }
             Some(i)
@@ -289,10 +307,34 @@ unsafe fn masks_64_neon(p: *const u8, open_ch: u8, close_ch: u8) -> (u64, u64, u
     let vbs = vdupq_n_u8(b'\\');
     let vop = vdupq_n_u8(open_ch);
     let vcl = vdupq_n_u8(close_ch);
-    let q = neon_movemask64(vceqq_u8(v0, vq), vceqq_u8(v1, vq), vceqq_u8(v2, vq), vceqq_u8(v3, vq), bm);
-    let bs = neon_movemask64(vceqq_u8(v0, vbs), vceqq_u8(v1, vbs), vceqq_u8(v2, vbs), vceqq_u8(v3, vbs), bm);
-    let op = neon_movemask64(vceqq_u8(v0, vop), vceqq_u8(v1, vop), vceqq_u8(v2, vop), vceqq_u8(v3, vop), bm);
-    let cl = neon_movemask64(vceqq_u8(v0, vcl), vceqq_u8(v1, vcl), vceqq_u8(v2, vcl), vceqq_u8(v3, vcl), bm);
+    let q = neon_movemask64(
+        vceqq_u8(v0, vq),
+        vceqq_u8(v1, vq),
+        vceqq_u8(v2, vq),
+        vceqq_u8(v3, vq),
+        bm,
+    );
+    let bs = neon_movemask64(
+        vceqq_u8(v0, vbs),
+        vceqq_u8(v1, vbs),
+        vceqq_u8(v2, vbs),
+        vceqq_u8(v3, vbs),
+        bm,
+    );
+    let op = neon_movemask64(
+        vceqq_u8(v0, vop),
+        vceqq_u8(v1, vop),
+        vceqq_u8(v2, vop),
+        vceqq_u8(v3, vop),
+        bm,
+    );
+    let cl = neon_movemask64(
+        vceqq_u8(v0, vcl),
+        vceqq_u8(v1, vcl),
+        vceqq_u8(v2, vcl),
+        vceqq_u8(v3, vcl),
+        bm,
+    );
     (q, bs, op, cl)
 }
 
@@ -364,7 +406,11 @@ fn scan_delimited_section(
     // ~30-40% of the file) so `parse_vocab_chunk` still saturates all CPU cores.
     let nt = if allow_par && n - start >= 262_144 {
         let base = rayon::current_num_threads().clamp(2, 32);
-        if is_obj { (base * 3).min(48) } else { base }
+        if is_obj {
+            (base * 3).min(48)
+        } else {
+            base
+        }
     } else {
         1
     };
@@ -475,8 +521,19 @@ fn scan_delimited_section(
                 }
             };
             step(
-                q, bs, op, cl, 64, &mut prev_esc, &mut in0, &mut valid0, &mut valid1,
-                &mut d0, &mut md0, &mut d1, &mut md1,
+                q,
+                bs,
+                op,
+                cl,
+                64,
+                &mut prev_esc,
+                &mut in0,
+                &mut valid0,
+                &mut valid1,
+                &mut d0,
+                &mut md0,
+                &mut d1,
+                &mut md1,
             );
             i += 64;
         }
@@ -484,8 +541,19 @@ fn scan_delimited_section(
             let rem = hi - i;
             let (q, bs, op, cl) = masks_64_scalar(&b[i..hi], open_ch, close_ch);
             step(
-                q, bs, op, cl, rem, &mut prev_esc, &mut in0, &mut valid0, &mut valid1,
-                &mut d0, &mut md0, &mut d1, &mut md1,
+                q,
+                bs,
+                op,
+                cl,
+                rem,
+                &mut prev_esc,
+                &mut in0,
+                &mut valid0,
+                &mut valid1,
+                &mut d0,
+                &mut md0,
+                &mut d1,
+                &mut md1,
             );
         }
         ChunkSummary {
@@ -498,7 +566,10 @@ fn scan_delimited_section(
 
     let n_chunks = cuts.len() - 1;
     let summaries: Vec<ChunkSummary> = if n_chunks > 1 {
-        (0..n_chunks).into_par_iter().map(|k| summarize(cuts[k], cuts[k + 1])).collect()
+        (0..n_chunks)
+            .into_par_iter()
+            .map(|k| summarize(cuts[k], cuts[k + 1]))
+            .collect()
     } else {
         vec![summarize(cuts[0], cuts[1])]
     };
@@ -663,14 +734,38 @@ fn unescape_json_str(b: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<(us
             return None;
         }
         match unsafe { *b.get_unchecked(i) } {
-            b'"' => { out.push(b'"'); i += 1; }
-            b'\\' => { out.push(b'\\'); i += 1; }
-            b'/' => { out.push(b'/'); i += 1; }
-            b'b' => { out.push(0x08); i += 1; }
-            b'f' => { out.push(0x0C); i += 1; }
-            b'n' => { out.push(b'\n'); i += 1; }
-            b'r' => { out.push(b'\r'); i += 1; }
-            b't' => { out.push(b'\t'); i += 1; }
+            b'"' => {
+                out.push(b'"');
+                i += 1;
+            }
+            b'\\' => {
+                out.push(b'\\');
+                i += 1;
+            }
+            b'/' => {
+                out.push(b'/');
+                i += 1;
+            }
+            b'b' => {
+                out.push(0x08);
+                i += 1;
+            }
+            b'f' => {
+                out.push(0x0C);
+                i += 1;
+            }
+            b'n' => {
+                out.push(b'\n');
+                i += 1;
+            }
+            b'r' => {
+                out.push(b'\r');
+                i += 1;
+            }
+            b't' => {
+                out.push(b'\t');
+                i += 1;
+            }
             b'u' => {
                 i += 1;
                 if i + 4 > n {
@@ -833,7 +928,7 @@ fn pack_inline_u64_exact(b: &[u8]) -> u64 {
 struct VSlot {
     id: u32,        // u32::MAX = empty
     len_chunk: u32, // low 16 bits = len; high 16 bits = chunk (INLINE_CHUNK if len <= 8)
-    payload: u64,   // inline: exact zero-padded bytes; out-of-line: (h32 as u64) | ((off as u64) << 32)
+    payload: u64, // inline: exact zero-padded bytes; out-of-line: (h32 as u64) | ((off as u64) << 32)
 }
 
 struct VocabIndex<'a> {
@@ -1072,7 +1167,8 @@ pub fn try_load_fast(
                         }
                         "continuing_subword_prefix" => {
                             let end = skip_json_value(bytes, i)?;
-                            continuing_subword_prefix = serde_json::from_slice(&bytes[i..end]).ok()?;
+                            continuing_subword_prefix =
+                                serde_json::from_slice(&bytes[i..end]).ok()?;
                             i = end;
                         }
                         "end_of_word_suffix" => {
@@ -1084,7 +1180,8 @@ pub fn try_load_fast(
                             if i >= n || bytes[i] != b'{' {
                                 return None;
                             }
-                            let (close_pos, states) = scan_delimited_section(bytes, i, true, allow_par)?;
+                            let (close_pos, states) =
+                                scan_delimited_section(bytes, i, true, allow_par)?;
                             vocab_range = Some((i + 1, close_pos, states));
                             i = close_pos + 1;
                         }
@@ -1092,7 +1189,8 @@ pub fn try_load_fast(
                             if i >= n || bytes[i] != b'[' {
                                 return None;
                             }
-                            let (close_pos, states) = scan_delimited_section(bytes, i, false, allow_par)?;
+                            let (close_pos, states) =
+                                scan_delimited_section(bytes, i, false, allow_par)?;
                             merges_range = Some((i + 1, close_pos, states));
                             i = close_pos + 1;
                         }
@@ -1138,11 +1236,19 @@ pub fn try_load_fast(
         None => Value::Null,
     };
     let added_tokens: Vec<FastAddedToken> = match added_sl {
-        Some(sl) => serde_json::from_slice::<Option<Vec<FastAddedToken>>>(sl).ok()?.unwrap_or_default(),
+        Some(sl) => serde_json::from_slice::<Option<Vec<FastAddedToken>>>(sl)
+            .ok()?
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let eow_nonempty = end_of_word_suffix.as_ref().is_some_and(|s| !s.is_empty());
-    let meta_split_cand = detect_meta_split(&pre_tokenizer, &normalizer, byte_fallback, ignore_merges, eow_nonempty);
+    let meta_split_cand = detect_meta_split(
+        &pre_tokenizer,
+        &normalizer,
+        byte_fallback,
+        ignore_merges,
+        eow_nonempty,
+    );
 
     // Phase 2: Parallel zero-malloc `"vocab"` parsing + ByteLevel/byte_fallback decoding!
     let mut v_bounds: Vec<usize> = Vec::with_capacity(v_states.len() + 1);
@@ -1170,7 +1276,8 @@ pub fn try_load_fast(
         let mut dec_arena = Vec::with_capacity((hi - lo) / 2 + 64);
         let mut items = Vec::with_capacity(est);
         let per_s = (est / VSHARDS).max(8);
-        let mut shards: [Vec<ShardEntry>; VSHARDS] = std::array::from_fn(|_| Vec::with_capacity(per_s));
+        let mut shards: [Vec<ShardEntry>; VSHARDS] =
+            std::array::from_fn(|_| Vec::with_capacity(per_s));
         let mut char_entries = Vec::new();
         let mut max_id = 0u32;
         let mut p = skip_ws(bytes, lo);
@@ -1233,7 +1340,14 @@ pub fn try_load_fast(
         }
         // 8-byte slack so branchless u64 inline-key loads never read past end.
         raw_arena.extend_from_slice(&[0u8; 8]);
-        Some(VocabChunkOut { raw_arena, items, shards, dec_arena, char_entries, max_id })
+        Some(VocabChunkOut {
+            raw_arena,
+            items,
+            shards,
+            dec_arena,
+            char_entries,
+            max_id,
+        })
     };
 
     let n_vchunks = v_bounds.len() - 1;
@@ -1332,7 +1446,11 @@ pub fn try_load_fast(
         }
         let mask = cap - 1;
         let mut slots = vec![
-            VSlot { id: u32::MAX, len_chunk: 0, payload: 0 };
+            VSlot {
+                id: u32::MAX,
+                len_chunk: 0,
+                payload: 0
+            };
             cap
         ];
         for (ci, spc) in shards_per_chunk.iter().enumerate() {
@@ -1355,7 +1473,11 @@ pub fn try_load_fast(
                     loop {
                         let sl = unsafe { slots.get_unchecked_mut(idx) };
                         if sl.id == u32::MAX {
-                            *sl = VSlot { id, len_chunk: tag, payload: kv };
+                            *sl = VSlot {
+                                id,
+                                len_chunk: tag,
+                                payload: kv,
+                            };
                             break;
                         }
                         if sl.len_chunk == tag && sl.payload == kv {
@@ -1366,13 +1488,18 @@ pub fn try_load_fast(
                     }
                 } else {
                     let h32 = h as u32;
-                    let key = unsafe { arena_ci.get_unchecked(ro as usize..ro as usize + rl as usize) };
+                    let key =
+                        unsafe { arena_ci.get_unchecked(ro as usize..ro as usize + rl as usize) };
                     let tag = (rl as u32) | ((ci as u32) << 16);
                     let pay = (h32 as u64) | ((ro as u64) << 32);
                     loop {
                         let sl = unsafe { slots.get_unchecked_mut(idx) };
                         if sl.id == u32::MAX {
-                            *sl = VSlot { id, len_chunk: tag, payload: pay };
+                            *sl = VSlot {
+                                id,
+                                len_chunk: tag,
+                                payload: pay,
+                            };
                             break;
                         }
                         if (sl.len_chunk & 0xFFFF) == rl as u32 && (sl.payload as u32) == h32 {
@@ -1401,7 +1528,10 @@ pub fn try_load_fast(
     } else {
         (0..VSHARDS).map(build_shard).collect()
     };
-    let vindex = VocabIndex { arenas: &raw_arenas, shards };
+    let vindex = VocabIndex {
+        arenas: &raw_arenas,
+        shards,
+    };
 
     // Snapshot KNOWN_TOKS and optional singleton_eow using VocabIndex.
     let mut known_token_ids = Vec::new();
@@ -1549,7 +1679,9 @@ pub fn try_load_fast(
                                 let (rc, ro, rl) = unsafe { *id_to_raw.get_unchecked(pi) };
                                 if rc != u16::MAX && rl as usize == a_sl.len() + b_sl.len() {
                                     let cand = vindex.slice_of(rc, ro, rl);
-                                    if fast_eq(&cand[..a_sl.len()], a_sl) && fast_eq(&cand[a_sl.len()..], b_sl) {
+                                    if fast_eq(&cand[..a_sl.len()], a_sl)
+                                        && fast_eq(&cand[a_sl.len()..], b_sl)
+                                    {
                                         tg_opt = Some(pred_tg);
                                     }
                                 }
@@ -1662,7 +1794,11 @@ mod tests {
                 let (got, gc) = compute_escaped_mask(bs, pe);
                 let (exp, ec) = escaped_oracle(bs, pe);
                 assert_eq!(gc, ec, "carry mismatch for bs={bs:#x} pe={pe}");
-                assert_eq!(got & !bs, exp & !bs, "non-bs mask mismatch for bs={bs:#x} pe={pe}");
+                assert_eq!(
+                    got & !bs,
+                    exp & !bs,
+                    "non-bs mask mismatch for bs={bs:#x} pe={pe}"
+                );
             }
         }
         for _ in 0..10_000 {
@@ -1717,8 +1853,14 @@ mod tests {
     fn unescape_and_fast_eq_exact() {
         let cases: &[(&[u8], Option<&str>)] = &[
             (br#""\u0120hello""#, Some("\u{0120}hello")),
-            (br#""a\"b\\c\/d\b\f\n\r\t""#, Some("a\"b\\c/d\x08\x0c\n\r\t")),
-            (br#""\u0041\u00e9\u2581\uD83D\uDE80""#, Some("A\u{00e9}\u{2581}\u{1F680}")),
+            (
+                br#""a\"b\\c\/d\b\f\n\r\t""#,
+                Some("a\"b\\c/d\x08\x0c\n\r\t"),
+            ),
+            (
+                br#""\u0041\u00e9\u2581\uD83D\uDE80""#,
+                Some("A\u{00e9}\u{2581}\u{1F680}"),
+            ),
             (br#""\uD800""#, None),
             (br#""\uDC00""#, None),
             (b"\"raw\nctrl\"", None),
@@ -1732,7 +1874,9 @@ mod tests {
             assert_eq!(got.as_deref(), exp, "case {:?}", std::str::from_utf8(inp));
         }
         for len in 0..=32usize {
-            let a: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(37).wrapping_add(11)).collect();
+            let a: Vec<u8> = (0..len)
+                .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
+                .collect();
             let mut b = a.clone();
             assert!(fast_eq(&a, &b));
             if len > 0 {

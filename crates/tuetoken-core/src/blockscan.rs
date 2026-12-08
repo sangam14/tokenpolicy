@@ -69,15 +69,33 @@ pub fn classify_scalar(b: &[u8], base: usize) -> Classes {
         }
         let c = b[p];
         let bit = 1u64 << i;
-        if c.is_ascii_alphabetic() { m.l |= bit; }
-        if c.is_ascii_uppercase() { m.up |= bit; }
-        if c.is_ascii_digit() { m.d |= bit; }
-        if c == b' ' { m.sp |= bit; }
-        if c == b'\r' || c == b'\n' { m.nl |= bit; }
-        if is_ws(c) { m.ws |= bit; }
-        if c == b'\'' { m.q |= bit; }
-        if c == b'/' { m.sl |= bit; }
-        if c >= 0x80 { m.na |= bit; }
+        if c.is_ascii_alphabetic() {
+            m.l |= bit;
+        }
+        if c.is_ascii_uppercase() {
+            m.up |= bit;
+        }
+        if c.is_ascii_digit() {
+            m.d |= bit;
+        }
+        if c == b' ' {
+            m.sp |= bit;
+        }
+        if c == b'\r' || c == b'\n' {
+            m.nl |= bit;
+        }
+        if is_ws(c) {
+            m.ws |= bit;
+        }
+        if c == b'\'' {
+            m.q |= bit;
+        }
+        if c == b'/' {
+            m.sl |= bit;
+        }
+        if c >= 0x80 {
+            m.na |= bit;
+        }
     }
     m
 }
@@ -297,7 +315,8 @@ impl Simd for Neon {
             if (Self::tomask(x.map(|v| vcgtq_u8(v, k(0xBF)))) & foll) != 0 {
                 return (0, 0, false);
             }
-            let md = Self::tomask(x.map(|v| vorrq_u8(vceqq_u8(v, k(0x97)), vceqq_u8(v, k(0xB7))))) & foll;
+            let md = Self::tomask(x.map(|v| vorrq_u8(vceqq_u8(v, k(0x97)), vceqq_u8(v, k(0xB7)))))
+                & foll;
             let punct = md | (md >> 1);
             let letters = c3_pair & !punct;
             let up_f = Self::tomask(x.map(|v| vcleq_u8(v, k(0x9E)))) & foll & !md;
@@ -327,7 +346,8 @@ impl Simd for Neon {
             if (Self::tomask(x.map(|v| vcgtq_u8(v, k(0xBF)))) & foll) != 0 {
                 return (0, 0, false);
             }
-            let md = Self::tomask(x.map(|v| vorrq_u8(vceqq_u8(v, k(0x97)), vceqq_u8(v, k(0xB7))))) & foll;
+            let md = Self::tomask(x.map(|v| vorrq_u8(vceqq_u8(v, k(0x97)), vceqq_u8(v, k(0xB7)))))
+                & foll;
             let c3_punct = md | (md >> 1);
             let letters = c3_pair & !c3_punct;
             let up_f = Self::tomask(x.map(|v| vcleq_u8(v, k(0x9E)))) & foll & !md;
@@ -386,7 +406,9 @@ impl Simd for Sse2 {
             up: tomask(x.map(|v| range(v, b'A', 26))),
             d: tomask(x.map(|v| range(v, b'0', 10))),
             sp: tomask(x.map(|v| _mm_cmpeq_epi8(v, k(b' ')))),
-            nl: tomask(x.map(|v| _mm_or_si128(_mm_cmpeq_epi8(v, k(b'\n')), _mm_cmpeq_epi8(v, k(b'\r'))))),
+            nl: tomask(
+                x.map(|v| _mm_or_si128(_mm_cmpeq_epi8(v, k(b'\n')), _mm_cmpeq_epi8(v, k(b'\r')))),
+            ),
             ws: tomask(x.map(|v| _mm_or_si128(_mm_cmpeq_epi8(v, k(b' ')), range(v, 0x09, 5)))),
             q: tomask(x.map(|v| _mm_cmpeq_epi8(v, k(b'\'')))),
             sl: tomask(x.map(|v| _mm_cmpeq_epi8(v, k(b'/')))),
@@ -414,7 +436,9 @@ impl Simd for Sse2 {
         if (tomask(x.map(|v| _mm_cmpgt_epi8(v, k(0xBF)))) & foll) != 0 {
             return (0, 0, false);
         }
-        let md = tomask(x.map(|v| _mm_or_si128(_mm_cmpeq_epi8(v, k(0x97)), _mm_cmpeq_epi8(v, k(0xB7))))) & foll;
+        let md =
+            tomask(x.map(|v| _mm_or_si128(_mm_cmpeq_epi8(v, k(0x97)), _mm_cmpeq_epi8(v, k(0xB7)))))
+                & foll;
         let punct = md | (md >> 1);
         let letters = c3_pair & !punct;
         // Signed i8 comparison: 0x80..=0x9E is -128..=-98, strictly < -97 (0x9F).
@@ -478,28 +502,47 @@ impl Simd for Avx2 {
             d: tomask(range(x0, b'0', 10), range(x1, b'0', 10)),
             sp: tomask(sp0, sp1),
             nl: tomask(
-                _mm256_or_si256(_mm256_cmpeq_epi8(x0, k(b'\n')), _mm256_cmpeq_epi8(x0, k(b'\r'))),
-                _mm256_or_si256(_mm256_cmpeq_epi8(x1, k(b'\n')), _mm256_cmpeq_epi8(x1, k(b'\r'))),
+                _mm256_or_si256(
+                    _mm256_cmpeq_epi8(x0, k(b'\n')),
+                    _mm256_cmpeq_epi8(x0, k(b'\r')),
+                ),
+                _mm256_or_si256(
+                    _mm256_cmpeq_epi8(x1, k(b'\n')),
+                    _mm256_cmpeq_epi8(x1, k(b'\r')),
+                ),
             ),
             ws: tomask(
                 _mm256_or_si256(sp0, range(x0, 0x09, 5)),
                 _mm256_or_si256(sp1, range(x1, 0x09, 5)),
             ),
-            q: tomask(_mm256_cmpeq_epi8(x0, k(b'\'')), _mm256_cmpeq_epi8(x1, k(b'\''))),
-            sl: tomask(_mm256_cmpeq_epi8(x0, k(b'/')), _mm256_cmpeq_epi8(x1, k(b'/'))),
+            q: tomask(
+                _mm256_cmpeq_epi8(x0, k(b'\'')),
+                _mm256_cmpeq_epi8(x1, k(b'\'')),
+            ),
+            sl: tomask(
+                _mm256_cmpeq_epi8(x0, k(b'/')),
+                _mm256_cmpeq_epi8(x1, k(b'/')),
+            ),
             na: tomask(x0, x1),
         }
     }
 
     #[inline(always)]
-    unsafe fn resolve_latin1_vec((x0, x1): Self::Vec64, valid: u64, m: &mut Classes) -> (u64, u64, bool) {
+    unsafe fn resolve_latin1_vec(
+        (x0, x1): Self::Vec64,
+        valid: u64,
+        m: &mut Classes,
+    ) -> (u64, u64, bool) {
         use std::arch::x86_64::*;
         let k = |v: u8| _mm256_set1_epi8(v as i8);
         let tomask = |a: __m256i, b: __m256i| -> u64 {
             (_mm256_movemask_epi8(a) as u32 as u64)
                 | ((_mm256_movemask_epi8(b) as u32 as u64) << 32)
         };
-        let c3 = tomask(_mm256_cmpeq_epi8(x0, k(0xC3)), _mm256_cmpeq_epi8(x1, k(0xC3))) & (valid >> 1);
+        let c3 = tomask(
+            _mm256_cmpeq_epi8(x0, k(0xC3)),
+            _mm256_cmpeq_epi8(x1, k(0xC3)),
+        ) & (valid >> 1);
         let c3_pair = c3 | (c3 << 1);
         if m.na == c3_pair {
             if (c3 & (c3 << 1)) != 0 {
@@ -511,8 +554,14 @@ impl Simd for Avx2 {
                 return (0, 0, false);
             }
             let md = tomask(
-                _mm256_or_si256(_mm256_cmpeq_epi8(x0, k(0x97)), _mm256_cmpeq_epi8(x0, k(0xB7))),
-                _mm256_or_si256(_mm256_cmpeq_epi8(x1, k(0x97)), _mm256_cmpeq_epi8(x1, k(0xB7))),
+                _mm256_or_si256(
+                    _mm256_cmpeq_epi8(x0, k(0x97)),
+                    _mm256_cmpeq_epi8(x0, k(0xB7)),
+                ),
+                _mm256_or_si256(
+                    _mm256_cmpeq_epi8(x1, k(0x97)),
+                    _mm256_cmpeq_epi8(x1, k(0xB7)),
+                ),
             ) & foll;
             let punct = md | (md >> 1);
             let letters = c3_pair & !punct;
@@ -524,8 +573,14 @@ impl Simd for Avx2 {
             m.na = 0;
             return (foll, punct, true);
         }
-        let e2 = tomask(_mm256_cmpeq_epi8(x0, k(0xE2)), _mm256_cmpeq_epi8(x1, k(0xE2))) & (valid >> 2);
-        let b80 = tomask(_mm256_cmpeq_epi8(x0, k(0x80)), _mm256_cmpeq_epi8(x1, k(0x80)));
+        let e2 = tomask(
+            _mm256_cmpeq_epi8(x0, k(0xE2)),
+            _mm256_cmpeq_epi8(x1, k(0xE2)),
+        ) & (valid >> 2);
+        let b80 = tomask(
+            _mm256_cmpeq_epi8(x0, k(0x80)),
+            _mm256_cmpeq_epi8(x1, k(0x80)),
+        );
         // Signed i8: 0x90..=0xA7 is -112..=-89; 0xB0..=0xBE is -80..=-66.
         let r_e2 = |v: __m256i| {
             let r1 = _mm256_and_si256(_mm256_cmpgt_epi8(v, k(0x8F)), _mm256_cmpgt_epi8(k(0xA8), v));
@@ -545,8 +600,14 @@ impl Simd for Avx2 {
                 return (0, 0, false);
             }
             let md = tomask(
-                _mm256_or_si256(_mm256_cmpeq_epi8(x0, k(0x97)), _mm256_cmpeq_epi8(x0, k(0xB7))),
-                _mm256_or_si256(_mm256_cmpeq_epi8(x1, k(0x97)), _mm256_cmpeq_epi8(x1, k(0xB7))),
+                _mm256_or_si256(
+                    _mm256_cmpeq_epi8(x0, k(0x97)),
+                    _mm256_cmpeq_epi8(x0, k(0xB7)),
+                ),
+                _mm256_or_si256(
+                    _mm256_cmpeq_epi8(x1, k(0x97)),
+                    _mm256_cmpeq_epi8(x1, k(0xB7)),
+                ),
             ) & foll;
             let c3_punct = md | (md >> 1);
             let letters = c3_pair & !c3_punct;
@@ -592,7 +653,8 @@ impl Simd for Avx512 {
         use std::arch::x86_64::*;
         let k = |c: u8| _mm512_set1_epi8(c as i8);
         let sp = _mm512_cmpeq_epi8_mask(v, k(b' '));
-        let l = _mm512_cmplt_epu8_mask(_mm512_sub_epi8(_mm512_or_si512(v, k(0x20)), k(b'a')), k(26));
+        let l =
+            _mm512_cmplt_epu8_mask(_mm512_sub_epi8(_mm512_or_si512(v, k(0x20)), k(b'a')), k(26));
         Classes {
             l,
             up: _mm512_mask_testn_epi8_mask(l, v, k(0x20)),
@@ -620,7 +682,8 @@ impl Simd for Avx512 {
             if (_mm512_cmpgt_epu8_mask(v, k(0xBF)) & foll) != 0 {
                 return (0, 0, false);
             }
-            let md = (_mm512_cmpeq_epi8_mask(v, k(0x97)) | _mm512_cmpeq_epi8_mask(v, k(0xB7))) & foll;
+            let md =
+                (_mm512_cmpeq_epi8_mask(v, k(0x97)) | _mm512_cmpeq_epi8_mask(v, k(0xB7))) & foll;
             let punct = md | (md >> 1);
             let letters = c3_pair & !punct;
             let up_f = _mm512_cmple_epu8_mask(v, k(0x9E)) & foll & !md;
@@ -644,7 +707,8 @@ impl Simd for Avx512 {
             if (_mm512_cmpgt_epu8_mask(v, k(0xBF)) & foll) != 0 {
                 return (0, 0, false);
             }
-            let md = (_mm512_cmpeq_epi8_mask(v, k(0x97)) | _mm512_cmpeq_epi8_mask(v, k(0xB7))) & foll;
+            let md =
+                (_mm512_cmpeq_epi8_mask(v, k(0x97)) | _mm512_cmpeq_epi8_mask(v, k(0xB7))) & foll;
             let c3_punct = md | (md >> 1);
             let letters = c3_pair & !c3_punct;
             let up_f = _mm512_cmple_epu8_mask(v, k(0x9E)) & foll & !md;
@@ -782,7 +846,11 @@ impl Simd for Scalar {
     }
 
     #[inline(always)]
-    unsafe fn resolve_latin1_vec(_v: Self::Vec64, _valid: u64, _m: &mut Classes) -> (u64, u64, bool) {
+    unsafe fn resolve_latin1_vec(
+        _v: Self::Vec64,
+        _valid: u64,
+        _m: &mut Classes,
+    ) -> (u64, u64, bool) {
         (0, 0, false)
     }
 
@@ -809,7 +877,11 @@ fn x86_tier() -> u8 {
         && std::is_x86_feature_detected!("lzcnt")
         && std::is_x86_feature_detected!("popcnt")
     {
-        if std::is_x86_feature_detected!("avx512vbmi2") { 4 } else { 3 }
+        if std::is_x86_feature_detected!("avx512vbmi2") {
+            4
+        } else {
+            3
+        }
     } else if std::is_x86_feature_detected!("avx2")
         && std::is_x86_feature_detected!("bmi1")
         && std::is_x86_feature_detected!("bmi2")
@@ -825,7 +897,11 @@ fn x86_tier() -> u8 {
 }
 
 #[inline(always)]
-unsafe fn load_and_classify_tail<S: Simd>(avail: &[u8], doc_len: usize, base: usize) -> (S::Vec64, Classes, u64) {
+unsafe fn load_and_classify_tail<S: Simd>(
+    avail: &[u8],
+    doc_len: usize,
+    base: usize,
+) -> (S::Vec64, Classes, u64) {
     let rem_doc = doc_len.saturating_sub(base);
     let valid = if rem_doc >= 64 {
         u64::MAX
@@ -885,7 +961,10 @@ pub fn classify(b: &[u8], base: usize) -> Classes {
 /// Contraction length at an apostrophe at `q` (0 = none). `ci`: case-insensitive.
 #[inline]
 fn contraction_len(b: &[u8], q: usize, ci: bool) -> usize {
-    let get = |i: usize| b.get(i).map(|&c| if ci { c.to_ascii_lowercase() } else { c });
+    let get = |i: usize| {
+        b.get(i)
+            .map(|&c| if ci { c.to_ascii_lowercase() } else { c })
+    };
     match get(q + 1) {
         Some(b's' | b't' | b'm' | b'd') => 2,
         Some(b'l') if get(q + 2) == Some(b'l') => 3,
@@ -911,7 +990,7 @@ const F_FORCED0: u32 = 1 << 14;
 /// `forced & !1`, `suppress`). When clear, `SlowCarry` is never touched.
 const F_SLOW: u32 = 1 << 15;
 const BAD3_SHIFT: u32 = 16; // bits 16..=18: BAD flags of base-3..base-1 (bit 18 = base-1)
-const NA4_SHIFT: u32 = 20;  // bits 20..=23: bit k-1 = byte base-k is non-ASCII, k = 1..4
+const NA4_SHIFT: u32 = 20; // bits 20..=23: bit k-1 = byte base-k is non-ASCII, k = 1..4
 
 /// Slow-only cross-block carry masks (contraction spans crossing a 64B edge).
 /// Valid iff `(flags & F_SLOW) != 0`; never touched on the fast path.
@@ -935,7 +1014,12 @@ impl Carry {
     const fn forced_start() -> Self {
         Carry {
             flags: F_FORCED0,
-            slow: SlowCarry { bad_in: 0, contr_mask: 0, forced: 0, suppress: 0 },
+            slow: SlowCarry {
+                bad_in: 0,
+                contr_mask: 0,
+                forced: 0,
+                suppress: 0,
+            },
         }
     }
 }
@@ -996,7 +1080,11 @@ fn resolve_na<const CONT: bool>(b: &[u8], base: usize, m: &mut Classes) -> u64 {
             let d = b[base + i + 1];
             if (d & 0xC0) == 0x80 {
                 let w = 3u64 << i;
-                if d == 0x97 || d == 0xB7 { up |= w } else { ul |= w }
+                if d == 0x97 || d == 0xB7 {
+                    up |= w
+                } else {
+                    ul |= w
+                }
                 if d <= 0x9E && d != 0x97 {
                     upper |= w;
                 }
@@ -1034,7 +1122,11 @@ fn ctx_m<const RESOLVE: bool, const CONT: bool>(b: &[u8], base: usize, mut m: Cl
     if RESOLVE && m.na != 0 {
         cont = resolve_na::<CONT>(b, base, &mut m);
     }
-    let valid = if base + 64 <= n { u64::MAX } else { (1u64 << (n - base)) - 1 };
+    let valid = if base + 64 <= n {
+        u64::MAX
+    } else {
+        (1u64 << (n - base)) - 1
+    };
     let next = b.get(base + 64).copied();
     Ctx {
         o: !(m.l | m.d | m.ws | m.na) & valid,
@@ -1156,7 +1248,11 @@ fn ws_starts_nl<const NO_NL: bool>(x: &Ctx, flags: u32, base: usize, n: usize) -
         runs &= runs - 1;
         let e = r + ((!m.ws) >> r).trailing_zeros() as usize;
         let run = run_mask(r, e);
-        let na_before = if r == 0 { c_na } else { m.na >> (r - 1) & 1 == 1 };
+        let na_before = if r == 0 {
+            c_na
+        } else {
+            m.na >> (r - 1) & 1 == 1
+        };
         if e >= 64 || na_before || m.na >> e & 1 == 1 {
             bad |= run;
             continue;
@@ -1219,7 +1315,11 @@ fn ws_starts_nl_fast<const FULL: bool>(
         0
     } else {
         let inv = !lr;
-        if inv == 0 { u64::MAX } else { !(u64::MAX >> inv.leading_zeros()) }
+        if inv == 0 {
+            u64::MAX
+        } else {
+            !(u64::MAX >> inv.leading_zeros())
+        }
     };
     let good = lr & !wsbad;
     let nl_g = m_nl & good;
@@ -1244,10 +1344,7 @@ fn ws_starts_nl_fast<const FULL: bool>(
     } else {
         non_nl & !(rem >> 1) & (non_nl << 1) & (valid >> 1)
     };
-    let wsstart = (m_ws & !long & !single_abs)
-        | (rem & !(rem << 1))
-        | l1_starts
-        | end_split;
+    let wsstart = (m_ws & !long & !single_abs) | (rem & !(rem << 1)) | l1_starts | end_split;
     (wsstart, wsbad, single_abs | abs_lr, cont_ws, next_na)
 }
 
@@ -1275,7 +1372,11 @@ fn generic_fast<const FULL: bool, const K: u32, const NO_NL: bool>(
     valid: u64,
     cont: u64,
 ) -> Option<(u64, u64, u32)> {
-    let o = if FULL { !(m.l | m.d | m.ws) } else { !(m.l | m.d | m.ws) & valid };
+    let o = if FULL {
+        !(m.l | m.d | m.ws)
+    } else {
+        !(m.l | m.d | m.ws) & valid
+    };
     let o_before = p1f(o, flags, 0);
     let ostart = o & !o_before & !p1f(m.sp, flags, 1);
     let ostart_c = if cont != 0 {
@@ -1284,9 +1385,18 @@ fn generic_fast<const FULL: bool, const K: u32, const NO_NL: bool>(
     } else {
         ostart
     };
-    let lstart = m.l & (p1f(m.d, flags, 2) | p1f(m.nl, flags, 3) | (o_before & !p1f(ostart_c, flags, 8)));
+    let lstart =
+        m.l & (p1f(m.d, flags, 2) | p1f(m.nl, flags, 3) | (o_before & !p1f(ostart_c, flags, 8)));
     let (dstart, dbad) = digit_starts_ascii::<K>(m.d, fbit(flags, F_D), max_digits);
-    let (wsstart, wsbad, _, cont_ws, next_na) = ws_starts_nl_fast::<FULL>(b, base, valid, m.ws, m.nl, if NO_NL { 0 } else { o_before }, fbit(flags, F_WS));
+    let (wsstart, wsbad, _, cont_ws, next_na) = ws_starts_nl_fast::<FULL>(
+        b,
+        base,
+        valid,
+        m.ws,
+        m.nl,
+        if NO_NL { 0 } else { o_before },
+        fbit(flags, F_WS),
+    );
     let mut starts = ostart | lstart | dstart | wsstart | (((flags >> 14) & 1) as u64);
     let mut bad = cont_ws | (m.ws & ((next_na as u64) << 63)) | dbad | wsbad;
     let mut qc = m.q & ostart;
@@ -1329,7 +1439,13 @@ fn generic_fast<const FULL: bool, const K: u32, const NO_NL: bool>(
 
 #[cold]
 #[inline(never)]
-fn generic_slow<const NO_NL: bool>(b: &[u8], base: usize, max_digits: u32, flags: u32, slow: &mut SlowCarry) -> (u64, u64, u32) {
+fn generic_slow<const NO_NL: bool>(
+    b: &[u8],
+    base: usize,
+    max_digits: u32,
+    flags: u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64, u32) {
     let m = classify(b, base);
     let (c_bad_in, c_forced) = if fbit(flags, F_SLOW) {
         (slow.bad_in, slow.forced)
@@ -1342,7 +1458,10 @@ fn generic_slow<const NO_NL: bool>(b: &[u8], base: usize, max_digits: u32, flags
     let ostart = o & !p1f(o, flags, 0) & !p1f(m.sp, flags, 1);
     let ostart_c = ostart | ((ostart << 1) & x.cont);
     let ostart_c = ostart_c | ((ostart_c << 1) & x.cont);
-    let lstart = m.l & (p1f(m.d, flags, 2) | p1f(m.nl, flags, 3) | (p1f(o, flags, 0) & !p1f(ostart_c, flags, 8)));
+    let lstart = m.l
+        & (p1f(m.d, flags, 2)
+            | p1f(m.nl, flags, 3)
+            | (p1f(o, flags, 0) & !p1f(ostart_c, flags, 8)));
     let (dstart, dbad) = digit_starts(m, flags, max_digits, false);
     let (wsstart, wsbad, _) = ws_starts_nl::<NO_NL>(&x, flags, base, n);
     let mut starts = ostart | lstart | dstart | wsstart | c_forced;
@@ -1370,7 +1489,12 @@ fn generic_slow<const NO_NL: bool>(b: &[u8], base: usize, max_digits: u32, flags
     let na4 = ((m.na >> 60).reverse_bits() >> 60) as u32;
     let has_slow = (m.na >> 63 != 0) || na4 != 0 || (bad_next | (forced & !1)) != 0;
     if has_slow {
-        *slow = SlowCarry { bad_in: bad_next, contr_mask: 0, forced, suppress: 0 };
+        *slow = SlowCarry {
+            bad_in: bad_next,
+            contr_mask: 0,
+            forced,
+            suppress: 0,
+        };
     }
     let out_flags = top_bit(x.o, 0)
         | top_bit(m.sp, 1)
@@ -1387,7 +1511,14 @@ fn generic_slow<const NO_NL: bool>(b: &[u8], base: usize, max_digits: u32, flags
 }
 
 #[inline(always)]
-unsafe fn generic_block<S: Simd, const K: u32, const NO_NL: bool>(avail: &[u8], doc_len: usize, base: usize, max_digits: u32, flags: u32, slow: &mut SlowCarry) -> (u64, u64, u32, bool) {
+unsafe fn generic_block<S: Simd, const K: u32, const NO_NL: bool>(
+    avail: &[u8],
+    doc_len: usize,
+    base: usize,
+    max_digits: u32,
+    flags: u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64, u32, bool) {
     let doc = &avail[..doc_len];
     if base + 64 < doc_len {
         let v = S::load64(avail.as_ptr().add(base));
@@ -1401,7 +1532,9 @@ unsafe fn generic_block<S: Simd, const K: u32, const NO_NL: bool>(avail: &[u8], 
                 cont = c;
             }
             if ok {
-                if let Some((s, bad, nf)) = generic_fast::<true, K, NO_NL>(doc, base, max_digits, flags, m, u64::MAX, cont) {
+                if let Some((s, bad, nf)) =
+                    generic_fast::<true, K, NO_NL>(doc, base, max_digits, flags, m, u64::MAX, cont)
+                {
                     return (s, bad, nf, true);
                 }
             }
@@ -1419,7 +1552,9 @@ unsafe fn generic_block<S: Simd, const K: u32, const NO_NL: bool>(avail: &[u8], 
             cont = c;
         }
         if ok {
-            if let Some((s, bad, nf)) = generic_fast::<false, K, NO_NL>(doc, base, max_digits, flags, m, valid, cont) {
+            if let Some((s, bad, nf)) =
+                generic_fast::<false, K, NO_NL>(doc, base, max_digits, flags, m, valid, cont)
+            {
                 return (s, bad, nf, true);
             }
         }
@@ -1449,13 +1584,19 @@ fn camel_fast<const FULL: bool, const C_MODE: u8, const K: u32>(
         0 => false,
         _ => contractions,
     };
-    let o = if FULL { !(m.l | m.d | m.ws) } else { !(m.l | m.d | m.ws) & valid };
+    let o = if FULL {
+        !(m.l | m.d | m.ws)
+    } else {
+        !(m.l | m.d | m.ws) & valid
+    };
     let lw = m.l & !m.up;
     let o_before = p1f(o, flags, 0);
-    let (wsstart, wsbad, abs_nl, cont_ws, next_na) = ws_starts_nl_fast::<FULL>(b, base, valid, m.ws, m.nl, o_before, fbit(flags, F_WS));
+    let (wsstart, wsbad, abs_nl, cont_ws, next_na) =
+        ws_starts_nl_fast::<FULL>(b, base, valid, m.ws, m.nl, o_before, fbit(flags, F_WS));
     let seed = m.sl & p1(abs_nl, (flags & (F_ABS_NL | F_ABS_SL)) != 0);
     let abs_sl = (m.sl.wrapping_add(seed) ^ m.sl) & m.sl;
-    let mut ostart = (o & !o_before & !p1f(m.sp, flags, 1) & !abs_sl) | (o & !m.sl & p1f(abs_sl, flags, 10));
+    let mut ostart =
+        (o & !o_before & !p1f(m.sp, flags, 1) & !abs_sl) | (o & !m.sl & p1f(abs_sl, flags, 10));
     let (dstart, dbad) = digit_starts_ascii::<K>(m.d, fbit(flags, F_D), max_digits);
     let mut bad = cont_ws | (m.ws & ((next_na as u64) << 63)) | dbad | wsbad;
     let ws_unk = m.ws & bad;
@@ -1476,7 +1617,11 @@ fn camel_fast<const FULL: bool, const C_MODE: u8, const K: u32>(
                 }
                 bad |= run_mask(i, i + 4);
             }
-            let prev_is_suffix_end = if i == 0 { fbit(flags, F_CONTR) } else { contr_end >> (i - 1) & 1 == 1 };
+            let prev_is_suffix_end = if i == 0 {
+                fbit(flags, F_CONTR)
+            } else {
+                contr_end >> (i - 1) & 1 == 1
+            };
             if prev_is_suffix_end {
                 continue;
             }
@@ -1504,8 +1649,13 @@ fn camel_fast<const FULL: bool, const C_MODE: u8, const K: u32>(
         ostart
     };
     let lstart = m.l
-        & (p1f(m.d, flags, 2) | p1f(m.nl, flags, 3) | (o_before & !p1f(ostart_c, flags, 8)) | (m.up & p1f(lw, flags, 6)));
-    let mut starts = ((ostart | lstart | dstart | wsstart) & !suppress) | (((flags >> 14) & 1) as u64) | forced_in;
+        & (p1f(m.d, flags, 2)
+            | p1f(m.nl, flags, 3)
+            | (o_before & !p1f(ostart_c, flags, 8))
+            | (m.up & p1f(lw, flags, 6)));
+    let mut starts = ((ostart | lstart | dstart | wsstart) & !suppress)
+        | (((flags >> 14) & 1) as u64)
+        | forced_in;
     if cont != 0 {
         let bad_c = bad | ((bad << 1) & cont);
         let bad_c = bad_c | ((bad_c << 1) & cont);
@@ -1537,7 +1687,14 @@ fn camel_fast<const FULL: bool, const C_MODE: u8, const K: u32>(
 
 #[cold]
 #[inline(never)]
-fn camel_slow(b: &[u8], base: usize, contractions: bool, max_digits: u32, flags: u32, slow: &mut SlowCarry) -> (u64, u64, u32) {
+fn camel_slow(
+    b: &[u8],
+    base: usize,
+    contractions: bool,
+    max_digits: u32,
+    flags: u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64, u32) {
     let m = classify(b, base);
     let (c_bad_in, c_contr_mask, c_forced, c_suppress) = if fbit(flags, F_SLOW) {
         (slow.bad_in, slow.contr_mask, slow.forced, slow.suppress)
@@ -1551,7 +1708,8 @@ fn camel_slow(b: &[u8], base: usize, contractions: bool, max_digits: u32, flags:
     let (wsstart, wsbad, abs_nl) = ws_starts_nl::<false>(&x, flags, base, n);
     let seed = m.sl & p1(abs_nl, (flags & (F_ABS_NL | F_ABS_SL)) != 0);
     let abs_sl = (m.sl.wrapping_add(seed) ^ m.sl) & m.sl;
-    let mut ostart = (o & !p1f(o, flags, 0) & !p1f(m.sp, flags, 1) & !abs_sl) | (o & !m.sl & p1f(abs_sl, flags, 10));
+    let mut ostart = (o & !p1f(o, flags, 0) & !p1f(m.sp, flags, 1) & !abs_sl)
+        | (o & !m.sl & p1f(abs_sl, flags, 10));
     let (mut suppress, mut forced_in, mut forced, mut sup_next) = (c_suppress, 0u64, 0u64, 0u64);
     let (dstart, dbad) = digit_starts(m, flags, max_digits, false);
     let mut bad = common_bad(&x, flags) | dbad | wsbad | c_bad_in;
@@ -1574,7 +1732,11 @@ fn camel_slow(b: &[u8], base: usize, contractions: bool, max_digits: u32, flags:
                 bad |= 1u64 << i;
                 span_bad(&mut bad, &mut bad_next, i, i + 3);
             }
-            let prev_is_suffix_end = if i == 0 { fbit(flags, F_CONTR) } else { contr_end >> (i - 1) & 1 == 1 };
+            let prev_is_suffix_end = if i == 0 {
+                fbit(flags, F_CONTR)
+            } else {
+                contr_end >> (i - 1) & 1 == 1
+            };
             if prev_is_suffix_end {
                 continue;
             }
@@ -1605,18 +1767,25 @@ fn camel_slow(b: &[u8], base: usize, contractions: bool, max_digits: u32, flags:
     let ostart_c = ostart_c | ((ostart_c << 1) & x.cont);
     let ostart_p1 = p1f(ostart_c, flags, 8);
     let lstart = m.l
-        & (p1f(m.d, flags, 2) | p1f(m.nl, flags, 3) | (p1f(o, flags, 0) & !ostart_p1) | (m.up & p1f(lw, flags, 6)));
+        & (p1f(m.d, flags, 2)
+            | p1f(m.nl, flags, 3)
+            | (p1f(o, flags, 0) & !ostart_p1)
+            | (m.up & p1f(lw, flags, 6)));
     let starts = ((ostart | lstart | dstart | wsstart) & !suppress) | c_forced | forced_in;
     let bad_c = bad | ((bad << 1) & x.cont);
     let bad_c = bad_c | ((bad_c << 1) & x.cont);
     bad |= m.l & p1f(o, flags, 0) & p1f(bad_c, flags, 18);
     let bad = bad | ((bad << 1) & x.cont) | ((bad << 2) & x.cont & (x.cont << 1));
     let na4 = ((m.na >> 60).reverse_bits() >> 60) as u32;
-    let has_slow = (m.na >> 63 != 0)
-        || na4 != 0
-        || (bad_next | contr_next | (forced & !1) | sup_next) != 0;
+    let has_slow =
+        (m.na >> 63 != 0) || na4 != 0 || (bad_next | contr_next | (forced & !1) | sup_next) != 0;
     if has_slow {
-        *slow = SlowCarry { bad_in: bad_next, contr_mask: contr_next, forced, suppress: sup_next };
+        *slow = SlowCarry {
+            bad_in: bad_next,
+            contr_mask: contr_next,
+            forced,
+            suppress: sup_next,
+        };
     }
     let out_flags = top_bit(x.o, 0)
         | top_bit(m.sp, 1)
@@ -1640,7 +1809,15 @@ fn camel_slow(b: &[u8], base: usize, contractions: bool, max_digits: u32, flags:
 }
 
 #[inline(always)]
-unsafe fn camel_block<S: Simd, const C_MODE: u8, const K: u32>(avail: &[u8], doc_len: usize, base: usize, contractions: bool, max_digits: u32, flags: u32, slow: &mut SlowCarry) -> (u64, u64, u32, bool) {
+unsafe fn camel_block<S: Simd, const C_MODE: u8, const K: u32>(
+    avail: &[u8],
+    doc_len: usize,
+    base: usize,
+    contractions: bool,
+    max_digits: u32,
+    flags: u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64, u32, bool) {
     let doc = &avail[..doc_len];
     if base + 64 < doc_len {
         if (flags & F_SLOW) == 0 {
@@ -1654,7 +1831,16 @@ unsafe fn camel_block<S: Simd, const C_MODE: u8, const K: u32>(avail: &[u8], doc
                 cont = c;
             }
             if ok {
-                if let Some((s, bad, nf)) = camel_fast::<true, C_MODE, K>(doc, base, contractions, max_digits, flags, m, u64::MAX, cont) {
+                if let Some((s, bad, nf)) = camel_fast::<true, C_MODE, K>(
+                    doc,
+                    base,
+                    contractions,
+                    max_digits,
+                    flags,
+                    m,
+                    u64::MAX,
+                    cont,
+                ) {
                     return (s, bad, nf, true);
                 }
             }
@@ -1672,7 +1858,16 @@ unsafe fn camel_block<S: Simd, const C_MODE: u8, const K: u32>(avail: &[u8], doc
             cont = c;
         }
         if ok {
-            if let Some((s, bad, nf)) = camel_fast::<false, C_MODE, K>(doc, base, contractions, max_digits, flags, m, valid, cont) {
+            if let Some((s, bad, nf)) = camel_fast::<false, C_MODE, K>(
+                doc,
+                base,
+                contractions,
+                max_digits,
+                flags,
+                m,
+                valid,
+                cont,
+            ) {
                 return (s, bad, nf, true);
             }
         }
@@ -1699,11 +1894,19 @@ fn word_fast<const FULL: bool, const I_MODE: u8>(
         0 => false,
         _ => indiv,
     };
-    let o = if FULL { !(m.l | m.d | m.ws) } else { !(m.l | m.d | m.ws) & valid };
+    let o = if FULL {
+        !(m.l | m.d | m.ws)
+    } else {
+        !(m.l | m.d | m.ws) & valid
+    };
     let sp_before = p1f(m.sp, flags, 1);
     let ostart = o & !p1f(o, flags, 0) & !sp_before;
     let lstart = m.l & !p1f(m.l, flags, 5) & !sp_before;
-    let dstart = if ind { m.d } else { m.d & !p1f(m.d, flags, 2) & !sp_before };
+    let dstart = if ind {
+        m.d
+    } else {
+        m.d & !p1f(m.d, flags, 2) & !sp_before
+    };
     let mut starts = ostart | lstart | dstart;
     let mut qc = m.q & ostart;
     let mut suppress = 0u64;
@@ -1735,12 +1938,19 @@ fn word_fast<const FULL: bool, const I_MODE: u8>(
         0
     } else {
         let inv = !lr;
-        if inv == 0 { u64::MAX } else { !(u64::MAX >> inv.leading_zeros()) }
+        if inv == 0 {
+            u64::MAX
+        } else {
+            !(u64::MAX >> inv.leading_zeros())
+        }
     };
     let good = lr & !wsbad;
     let no_digit_rule = if ind { !(m.d >> 1) } else { u64::MAX };
     let lim_shift = if FULL { u64::MAX >> 1 } else { valid >> 1 };
-    starts |= (m.ws & !long) | (r & good) | (last & good & lim_shift & no_digit_rule) | (((flags >> 14) & 1) as u64);
+    starts |= (m.ws & !long)
+        | (r & good)
+        | (last & good & lim_shift & no_digit_rule)
+        | (((flags >> 14) & 1) as u64);
     starts &= !suppress;
     let mut bad = cont | wsbad | (m.ws & ((next_na as u64) << 63));
     if !FULL {
@@ -1757,7 +1967,14 @@ fn word_fast<const FULL: bool, const I_MODE: u8>(
 }
 
 #[inline(always)]
-unsafe fn word_block<S: Simd, const I_MODE: u8>(avail: &[u8], doc_len: usize, base: usize, indiv: bool, flags: u32, slow: &mut SlowCarry) -> (u64, u64, u32, bool) {
+unsafe fn word_block<S: Simd, const I_MODE: u8>(
+    avail: &[u8],
+    doc_len: usize,
+    base: usize,
+    indiv: bool,
+    flags: u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64, u32, bool) {
     let doc = &avail[..doc_len];
     if base + 64 < doc_len {
         if (flags & F_SLOW) == 0 {
@@ -1769,7 +1986,9 @@ unsafe fn word_block<S: Simd, const I_MODE: u8>(avail: &[u8], doc_len: usize, ba
                 ok = utf8_ok && m.na == 0;
             }
             if ok {
-                if let Some((s, bad, nf)) = word_fast::<true, I_MODE>(doc, base, indiv, flags, m, u64::MAX) {
+                if let Some((s, bad, nf)) =
+                    word_fast::<true, I_MODE>(doc, base, indiv, flags, m, u64::MAX)
+                {
                     return (s, bad, nf, true);
                 }
             }
@@ -1785,7 +2004,9 @@ unsafe fn word_block<S: Simd, const I_MODE: u8>(avail: &[u8], doc_len: usize, ba
             ok = utf8_ok && m.na == 0;
         }
         if ok {
-            if let Some((s, bad, nf)) = word_fast::<false, I_MODE>(doc, base, indiv, flags, m, valid) {
+            if let Some((s, bad, nf)) =
+                word_fast::<false, I_MODE>(doc, base, indiv, flags, m, valid)
+            {
                 return (s, bad, nf, true);
             }
         }
@@ -1796,7 +2017,13 @@ unsafe fn word_block<S: Simd, const I_MODE: u8>(avail: &[u8], doc_len: usize, ba
 
 #[cold]
 #[inline(never)]
-fn word_slow(b: &[u8], base: usize, indiv: bool, flags: u32, slow: &mut SlowCarry) -> (u64, u64, u32) {
+fn word_slow(
+    b: &[u8],
+    base: usize,
+    indiv: bool,
+    flags: u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64, u32) {
     let m = classify(b, base);
     let n = b.len();
     if m.na != 0 && base + 64 < n && (flags & F_SLOW) == 0 {
@@ -1818,7 +2045,11 @@ fn word_slow(b: &[u8], base: usize, indiv: bool, flags: u32, slow: &mut SlowCarr
     let sp_before = p1f(m.sp, flags, 1);
     let ostart = o & !p1f(o, flags, 0) & !sp_before;
     let lstart = m.l & !p1f(m.l, flags, 5) & !sp_before;
-    let (dstart, dbad) = if indiv { (m.d, 0) } else { digit_starts(m, flags, 0, true) };
+    let (dstart, dbad) = if indiv {
+        (m.d, 0)
+    } else {
+        digit_starts(m, flags, 0, true)
+    };
     let long = m.ws & (p1f(m.ws, flags, 4) | n1(m.ws, x.next_ws));
     let cont = m.ws & !m.ws.wrapping_add(1) & (((flags >> 4) & 1) as u64).wrapping_neg();
     let lr = long & !cont;
@@ -1860,7 +2091,12 @@ fn word_slow(b: &[u8], base: usize, indiv: bool, flags: u32, slow: &mut SlowCarr
     let na4 = ((m.na >> 60).reverse_bits() >> 60) as u32;
     let has_slow = (m.na >> 63 != 0) || na4 != 0 || (bad_next | (forced & !1) | sup_next) != 0;
     if has_slow {
-        *slow = SlowCarry { bad_in: bad_next, contr_mask: 0, forced, suppress: sup_next };
+        *slow = SlowCarry {
+            bad_in: bad_next,
+            contr_mask: 0,
+            forced,
+            suppress: sup_next,
+        };
     }
     let out_flags = top_bit(x.o, 0)
         | top_bit(m.sp, 1)
@@ -1884,11 +2120,36 @@ pub fn block(kind: Pretok, b: &[u8], base: usize, c: Carry) -> Block {
 }
 
 #[inline(always)]
-unsafe fn block_with<S: Simd>(kind: Pretok, b: &[u8], base: usize, flags: &mut u32, slow: &mut SlowCarry) -> (u64, u64) {
+unsafe fn block_with<S: Simd>(
+    kind: Pretok,
+    b: &[u8],
+    base: usize,
+    flags: &mut u32,
+    slow: &mut SlowCarry,
+) -> (u64, u64) {
     let (s, bad, out_flags, _) = match kind {
-        Pretok::Generic { max_digits, no_nl: false, .. } => generic_block::<S, { u32::MAX }, false>(b, b.len(), base, max_digits, *flags, slow),
-        Pretok::Generic { max_digits, no_nl: true, .. } => generic_block::<S, { u32::MAX }, true>(b, b.len(), base, max_digits, *flags, slow),
-        Pretok::CamelCase { contractions, max_digits } => camel_block::<S, 2, { u32::MAX }>(b, b.len(), base, contractions, max_digits, *flags, slow),
+        Pretok::Generic {
+            max_digits,
+            no_nl: false,
+            ..
+        } => generic_block::<S, { u32::MAX }, false>(b, b.len(), base, max_digits, *flags, slow),
+        Pretok::Generic {
+            max_digits,
+            no_nl: true,
+            ..
+        } => generic_block::<S, { u32::MAX }, true>(b, b.len(), base, max_digits, *flags, slow),
+        Pretok::CamelCase {
+            contractions,
+            max_digits,
+        } => camel_block::<S, 2, { u32::MAX }>(
+            b,
+            b.len(),
+            base,
+            contractions,
+            max_digits,
+            *flags,
+            slow,
+        ),
         Pretok::Word(indiv) => word_block::<S, 2>(b, b.len(), base, indiv, *flags, slow),
     };
     *flags = out_flags;
@@ -1902,8 +2163,13 @@ pub fn block_m(kind: Pretok, b: &[u8], base: usize, c: &mut Carry) -> (u64, u64)
     #[cfg(target_arch = "aarch64")]
     {
         match kind {
-            Pretok::Generic { max_digits, no_nl, .. } => generic_m_neon(b, base, max_digits, no_nl, c),
-            Pretok::CamelCase { contractions, max_digits } => camel_m_neon(b, base, contractions, max_digits, c),
+            Pretok::Generic {
+                max_digits, no_nl, ..
+            } => generic_m_neon(b, base, max_digits, no_nl, c),
+            Pretok::CamelCase {
+                contractions,
+                max_digits,
+            } => camel_m_neon(b, base, contractions, max_digits, c),
             Pretok::Word(indiv) => word_m_neon(b, base, indiv, c),
         }
     }
@@ -1911,48 +2177,106 @@ pub fn block_m(kind: Pretok, b: &[u8], base: usize, c: &mut Carry) -> (u64, u64)
     {
         match x86_tier() {
             3 | 4 => match kind {
-                Pretok::Generic { max_digits, no_nl, .. } => unsafe { generic_m_avx512(b, base, max_digits, no_nl, c) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { camel_m_avx512(b, base, contractions, max_digits, c) },
+                Pretok::Generic {
+                    max_digits, no_nl, ..
+                } => unsafe { generic_m_avx512(b, base, max_digits, no_nl, c) },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe { camel_m_avx512(b, base, contractions, max_digits, c) },
                 Pretok::Word(indiv) => unsafe { word_m_avx512(b, base, indiv, c) },
             },
             2 => match kind {
-                Pretok::Generic { max_digits, no_nl, .. } => unsafe { generic_m_avx2(b, base, max_digits, no_nl, c) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { camel_m_avx2(b, base, contractions, max_digits, c) },
+                Pretok::Generic {
+                    max_digits, no_nl, ..
+                } => unsafe { generic_m_avx2(b, base, max_digits, no_nl, c) },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe { camel_m_avx2(b, base, contractions, max_digits, c) },
                 Pretok::Word(indiv) => unsafe { word_m_avx2(b, base, indiv, c) },
             },
             _ => match kind {
-                Pretok::Generic { max_digits, no_nl, .. } => unsafe { generic_m_sse2(b, base, max_digits, no_nl, c) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { camel_m_sse2(b, base, contractions, max_digits, c) },
+                Pretok::Generic {
+                    max_digits, no_nl, ..
+                } => unsafe { generic_m_sse2(b, base, max_digits, no_nl, c) },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe { camel_m_sse2(b, base, contractions, max_digits, c) },
                 Pretok::Word(indiv) => unsafe { word_m_sse2(b, base, indiv, c) },
             },
         }
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    unsafe { block_with::<Scalar>(kind, b, base, &mut c.flags, &mut c.slow) }
+    unsafe {
+        block_with::<Scalar>(kind, b, base, &mut c.flags, &mut c.slow)
+    }
 }
 
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
 fn word_m_neon(b: &[u8], base: usize, indiv: bool, c: &mut Carry) -> (u64, u64) {
-    let (s, bad, nf, _) = unsafe { word_block::<Neon, 2>(b, b.len(), base, indiv, c.flags, &mut c.slow) };
+    let (s, bad, nf, _) =
+        unsafe { word_block::<Neon, 2>(b, b.len(), base, indiv, c.flags, &mut c.slow) };
     c.flags = nf;
     (s, bad)
 }
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
-fn generic_m_neon(b: &[u8], base: usize, max_digits: u32, no_nl: bool, c: &mut Carry) -> (u64, u64) {
+fn generic_m_neon(
+    b: &[u8],
+    base: usize,
+    max_digits: u32,
+    no_nl: bool,
+    c: &mut Carry,
+) -> (u64, u64) {
     let (s, bad, nf, _) = if no_nl {
-        unsafe { generic_block::<Neon, { u32::MAX }, true>(b, b.len(), base, max_digits, c.flags, &mut c.slow) }
+        unsafe {
+            generic_block::<Neon, { u32::MAX }, true>(
+                b,
+                b.len(),
+                base,
+                max_digits,
+                c.flags,
+                &mut c.slow,
+            )
+        }
     } else {
-        unsafe { generic_block::<Neon, { u32::MAX }, false>(b, b.len(), base, max_digits, c.flags, &mut c.slow) }
+        unsafe {
+            generic_block::<Neon, { u32::MAX }, false>(
+                b,
+                b.len(),
+                base,
+                max_digits,
+                c.flags,
+                &mut c.slow,
+            )
+        }
     };
     c.flags = nf;
     (s, bad)
 }
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
-fn camel_m_neon(b: &[u8], base: usize, contractions: bool, max_digits: u32, c: &mut Carry) -> (u64, u64) {
-    let (s, bad, nf, _) = unsafe { camel_block::<Neon, 2, { u32::MAX }>(b, b.len(), base, contractions, max_digits, c.flags, &mut c.slow) };
+fn camel_m_neon(
+    b: &[u8],
+    base: usize,
+    contractions: bool,
+    max_digits: u32,
+    c: &mut Carry,
+) -> (u64, u64) {
+    let (s, bad, nf, _) = unsafe {
+        camel_block::<Neon, 2, { u32::MAX }>(
+            b,
+            b.len(),
+            base,
+            contractions,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
+    };
     c.flags = nf;
     (s, bad)
 }
@@ -1966,19 +2290,53 @@ unsafe fn word_m_avx512(b: &[u8], base: usize, indiv: bool, c: &mut Carry) -> (u
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
-unsafe fn generic_m_avx512(b: &[u8], base: usize, max_digits: u32, no_nl: bool, c: &mut Carry) -> (u64, u64) {
+unsafe fn generic_m_avx512(
+    b: &[u8],
+    base: usize,
+    max_digits: u32,
+    no_nl: bool,
+    c: &mut Carry,
+) -> (u64, u64) {
     let (s, bad, nf, _) = if no_nl {
-        generic_block::<Avx512, { u32::MAX }, true>(b, b.len(), base, max_digits, c.flags, &mut c.slow)
+        generic_block::<Avx512, { u32::MAX }, true>(
+            b,
+            b.len(),
+            base,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
     } else {
-        generic_block::<Avx512, { u32::MAX }, false>(b, b.len(), base, max_digits, c.flags, &mut c.slow)
+        generic_block::<Avx512, { u32::MAX }, false>(
+            b,
+            b.len(),
+            base,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
     };
     c.flags = nf;
     (s, bad)
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
-unsafe fn camel_m_avx512(b: &[u8], base: usize, contractions: bool, max_digits: u32, c: &mut Carry) -> (u64, u64) {
-    let (s, bad, nf, _) = camel_block::<Avx512, 2, { u32::MAX }>(b, b.len(), base, contractions, max_digits, c.flags, &mut c.slow);
+unsafe fn camel_m_avx512(
+    b: &[u8],
+    base: usize,
+    contractions: bool,
+    max_digits: u32,
+    c: &mut Carry,
+) -> (u64, u64) {
+    let (s, bad, nf, _) = camel_block::<Avx512, 2, { u32::MAX }>(
+        b,
+        b.len(),
+        base,
+        contractions,
+        max_digits,
+        c.flags,
+        &mut c.slow,
+    );
     c.flags = nf;
     (s, bad)
 }
@@ -1992,19 +2350,53 @@ unsafe fn word_m_avx2(b: &[u8], base: usize, indiv: bool, c: &mut Carry) -> (u64
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
-unsafe fn generic_m_avx2(b: &[u8], base: usize, max_digits: u32, no_nl: bool, c: &mut Carry) -> (u64, u64) {
+unsafe fn generic_m_avx2(
+    b: &[u8],
+    base: usize,
+    max_digits: u32,
+    no_nl: bool,
+    c: &mut Carry,
+) -> (u64, u64) {
     let (s, bad, nf, _) = if no_nl {
-        generic_block::<Avx2, { u32::MAX }, true>(b, b.len(), base, max_digits, c.flags, &mut c.slow)
+        generic_block::<Avx2, { u32::MAX }, true>(
+            b,
+            b.len(),
+            base,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
     } else {
-        generic_block::<Avx2, { u32::MAX }, false>(b, b.len(), base, max_digits, c.flags, &mut c.slow)
+        generic_block::<Avx2, { u32::MAX }, false>(
+            b,
+            b.len(),
+            base,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
     };
     c.flags = nf;
     (s, bad)
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
-unsafe fn camel_m_avx2(b: &[u8], base: usize, contractions: bool, max_digits: u32, c: &mut Carry) -> (u64, u64) {
-    let (s, bad, nf, _) = camel_block::<Avx2, 2, { u32::MAX }>(b, b.len(), base, contractions, max_digits, c.flags, &mut c.slow);
+unsafe fn camel_m_avx2(
+    b: &[u8],
+    base: usize,
+    contractions: bool,
+    max_digits: u32,
+    c: &mut Carry,
+) -> (u64, u64) {
+    let (s, bad, nf, _) = camel_block::<Avx2, 2, { u32::MAX }>(
+        b,
+        b.len(),
+        base,
+        contractions,
+        max_digits,
+        c.flags,
+        &mut c.slow,
+    );
     c.flags = nf;
     (s, bad)
 }
@@ -2018,19 +2410,53 @@ unsafe fn word_m_sse2(b: &[u8], base: usize, indiv: bool, c: &mut Carry) -> (u64
 }
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
-unsafe fn generic_m_sse2(b: &[u8], base: usize, max_digits: u32, no_nl: bool, c: &mut Carry) -> (u64, u64) {
+unsafe fn generic_m_sse2(
+    b: &[u8],
+    base: usize,
+    max_digits: u32,
+    no_nl: bool,
+    c: &mut Carry,
+) -> (u64, u64) {
     let (s, bad, nf, _) = if no_nl {
-        generic_block::<Sse2, { u32::MAX }, true>(b, b.len(), base, max_digits, c.flags, &mut c.slow)
+        generic_block::<Sse2, { u32::MAX }, true>(
+            b,
+            b.len(),
+            base,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
     } else {
-        generic_block::<Sse2, { u32::MAX }, false>(b, b.len(), base, max_digits, c.flags, &mut c.slow)
+        generic_block::<Sse2, { u32::MAX }, false>(
+            b,
+            b.len(),
+            base,
+            max_digits,
+            c.flags,
+            &mut c.slow,
+        )
     };
     c.flags = nf;
     (s, bad)
 }
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
-unsafe fn camel_m_sse2(b: &[u8], base: usize, contractions: bool, max_digits: u32, c: &mut Carry) -> (u64, u64) {
-    let (s, bad, nf, _) = camel_block::<Sse2, 2, { u32::MAX }>(b, b.len(), base, contractions, max_digits, c.flags, &mut c.slow);
+unsafe fn camel_m_sse2(
+    b: &[u8],
+    base: usize,
+    contractions: bool,
+    max_digits: u32,
+    c: &mut Carry,
+) -> (u64, u64) {
+    let (s, bad, nf, _) = camel_block::<Sse2, 2, { u32::MAX }>(
+        b,
+        b.len(),
+        base,
+        contractions,
+        max_digits,
+        c.flags,
+        &mut c.slow,
+    );
     c.flags = nf;
     (s, bad)
 }
@@ -2059,8 +2485,16 @@ unsafe fn chunks_batched_with<S: Simd>(
         }
         let (starts, bad) = block_with::<S>(kind, b, base, &mut flags, &mut slow);
         let lim = (base + 64).min(stop);
-        let lim_mask = if lim - base >= 64 { u64::MAX } else { (1u64 << (lim - base)) - 1 };
-        let above0 = if pos < base { u64::MAX } else { u64::MAX.checked_shl((pos - base + 1) as u32).unwrap_or(0) };
+        let lim_mask = if lim - base >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << (lim - base)) - 1
+        };
+        let above0 = if pos < base {
+            u64::MAX
+        } else {
+            u64::MAX.checked_shl((pos - base + 1) as u32).unwrap_or(0)
+        };
         let mut trusted = starts & !bad & lim_mask & above0;
         let bad = bad & lim_mask;
         if bad & above0 == 0 {
@@ -2130,17 +2564,37 @@ unsafe fn chunks_batched_with<S: Simd>(
 /// ends)` covers [first, ends[0]), [ends[0], ends[1]), … Exactly the
 /// boundaries of repeated `next_chunk_end`.
 #[inline(always)]
-pub fn chunks_batched(kind: Pretok, b: &[u8], start: usize, stop: usize, fb: impl FnMut(usize, &[usize])) {
+pub fn chunks_batched(
+    kind: Pretok,
+    b: &[u8],
+    start: usize,
+    stop: usize,
+    fb: impl FnMut(usize, &[usize]),
+) {
     #[cfg(target_arch = "aarch64")]
-    unsafe { chunks_batched_with::<Neon>(kind, b, start, stop, fb) }
+    unsafe {
+        chunks_batched_with::<Neon>(kind, b, start, stop, fb)
+    }
     #[cfg(target_arch = "x86_64")]
     {
         #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
-        unsafe fn run512(kind: Pretok, b: &[u8], start: usize, stop: usize, fb: impl FnMut(usize, &[usize])) {
+        unsafe fn run512(
+            kind: Pretok,
+            b: &[u8],
+            start: usize,
+            stop: usize,
+            fb: impl FnMut(usize, &[usize]),
+        ) {
             chunks_batched_with::<Avx512>(kind, b, start, stop, fb)
         }
         #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
-        unsafe fn run256(kind: Pretok, b: &[u8], start: usize, stop: usize, fb: impl FnMut(usize, &[usize])) {
+        unsafe fn run256(
+            kind: Pretok,
+            b: &[u8],
+            start: usize,
+            stop: usize,
+            fb: impl FnMut(usize, &[usize]),
+        ) {
             chunks_batched_with::<Avx2>(kind, b, start, stop, fb)
         }
         match x86_tier() {
@@ -2150,7 +2604,9 @@ pub fn chunks_batched(kind: Pretok, b: &[u8], start: usize, stop: usize, fb: imp
         }
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    unsafe { chunks_batched_with::<Scalar>(kind, b, start, stop, fb) }
+    unsafe {
+        chunks_batched_with::<Scalar>(kind, b, start, stop, fb)
+    }
 }
 
 /// Set-bit positions of every byte value as 8 u32 lanes (unused lanes 0).
@@ -2301,8 +2757,24 @@ unsafe fn fill_bad_body<S: Simd>(
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn handle_bad_neon(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, lim: usize, op: *mut u32, limit: usize, pos: &mut usize, base: &mut usize, flags: &mut u32, k: &mut usize, trusted: u64, bad: u64) -> BadOutcome {
-    fill_bad_body::<Neon>(scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad)
+unsafe fn handle_bad_neon(
+    scan: &mut Scan,
+    kind: Pretok,
+    b: &[u8],
+    stop: usize,
+    lim: usize,
+    op: *mut u32,
+    limit: usize,
+    pos: &mut usize,
+    base: &mut usize,
+    flags: &mut u32,
+    k: &mut usize,
+    trusted: u64,
+    bad: u64,
+) -> BadOutcome {
+    fill_bad_body::<Neon>(
+        scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -2310,8 +2782,24 @@ unsafe fn handle_bad_neon(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, 
 #[inline(never)]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn handle_bad_avx512_vbmi2(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, lim: usize, op: *mut u32, limit: usize, pos: &mut usize, base: &mut usize, flags: &mut u32, k: &mut usize, trusted: u64, bad: u64) -> BadOutcome {
-    fill_bad_body::<Avx512Vbmi2>(scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad)
+unsafe fn handle_bad_avx512_vbmi2(
+    scan: &mut Scan,
+    kind: Pretok,
+    b: &[u8],
+    stop: usize,
+    lim: usize,
+    op: *mut u32,
+    limit: usize,
+    pos: &mut usize,
+    base: &mut usize,
+    flags: &mut u32,
+    k: &mut usize,
+    trusted: u64,
+    bad: u64,
+) -> BadOutcome {
+    fill_bad_body::<Avx512Vbmi2>(
+        scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -2319,8 +2807,24 @@ unsafe fn handle_bad_avx512_vbmi2(scan: &mut Scan, kind: Pretok, b: &[u8], stop:
 #[inline(never)]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn handle_bad_avx512(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, lim: usize, op: *mut u32, limit: usize, pos: &mut usize, base: &mut usize, flags: &mut u32, k: &mut usize, trusted: u64, bad: u64) -> BadOutcome {
-    fill_bad_body::<Avx512>(scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad)
+unsafe fn handle_bad_avx512(
+    scan: &mut Scan,
+    kind: Pretok,
+    b: &[u8],
+    stop: usize,
+    lim: usize,
+    op: *mut u32,
+    limit: usize,
+    pos: &mut usize,
+    base: &mut usize,
+    flags: &mut u32,
+    k: &mut usize,
+    trusted: u64,
+    bad: u64,
+) -> BadOutcome {
+    fill_bad_body::<Avx512>(
+        scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -2328,24 +2832,72 @@ unsafe fn handle_bad_avx512(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize
 #[inline(never)]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn handle_bad_avx2(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, lim: usize, op: *mut u32, limit: usize, pos: &mut usize, base: &mut usize, flags: &mut u32, k: &mut usize, trusted: u64, bad: u64) -> BadOutcome {
-    fill_bad_body::<Avx2>(scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad)
+unsafe fn handle_bad_avx2(
+    scan: &mut Scan,
+    kind: Pretok,
+    b: &[u8],
+    stop: usize,
+    lim: usize,
+    op: *mut u32,
+    limit: usize,
+    pos: &mut usize,
+    base: &mut usize,
+    flags: &mut u32,
+    k: &mut usize,
+    trusted: u64,
+    bad: u64,
+) -> BadOutcome {
+    fill_bad_body::<Avx2>(
+        scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn handle_bad_sse2(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, lim: usize, op: *mut u32, limit: usize, pos: &mut usize, base: &mut usize, flags: &mut u32, k: &mut usize, trusted: u64, bad: u64) -> BadOutcome {
-    fill_bad_body::<Sse2>(scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad)
+unsafe fn handle_bad_sse2(
+    scan: &mut Scan,
+    kind: Pretok,
+    b: &[u8],
+    stop: usize,
+    lim: usize,
+    op: *mut u32,
+    limit: usize,
+    pos: &mut usize,
+    base: &mut usize,
+    flags: &mut u32,
+    k: &mut usize,
+    trusted: u64,
+    bad: u64,
+) -> BadOutcome {
+    fill_bad_body::<Sse2>(
+        scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad,
+    )
 }
 
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn handle_bad_scalar(scan: &mut Scan, kind: Pretok, b: &[u8], stop: usize, lim: usize, op: *mut u32, limit: usize, pos: &mut usize, base: &mut usize, flags: &mut u32, k: &mut usize, trusted: u64, bad: u64) -> BadOutcome {
-    fill_bad_body::<Scalar>(scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad)
+unsafe fn handle_bad_scalar(
+    scan: &mut Scan,
+    kind: Pretok,
+    b: &[u8],
+    stop: usize,
+    lim: usize,
+    op: *mut u32,
+    limit: usize,
+    pos: &mut usize,
+    base: &mut usize,
+    flags: &mut u32,
+    k: &mut usize,
+    trusted: u64,
+    bad: u64,
+) -> BadOutcome {
+    fill_bad_body::<Scalar>(
+        scan, kind, b, stop, lim, op, limit, pos, base, flags, k, trusted, bad,
+    )
 }
 
 /// Grammar-specialized inner loop for `Scan::fill` / `Scan::fill_in`. Because
@@ -2404,21 +2956,33 @@ unsafe fn fill_loop<S: Simd>(
             base = pos;
             flags = F_FORCED0;
         }
-        let (starts, bad, next_flags, utf8_ok) = step(avail, doc_len, base, flags, &mut scan.carry.slow);
+        let (starts, bad, next_flags, utf8_ok) =
+            step(avail, doc_len, base, flags, &mut scan.carry.slow);
         if !utf8_ok {
             if scan.dirty_lo_p1 == 0 {
                 scan.dirty_lo_p1 = base + 1;
             }
         } else if scan.dirty_lo_p1 != 0 {
-            if scan.check_utf8 && !scan.bad_utf8 && !validate_dirty_span(b, scan.dirty_lo_p1 - 1, base) {
+            if scan.check_utf8
+                && !scan.bad_utf8
+                && !validate_dirty_span(b, scan.dirty_lo_p1 - 1, base)
+            {
                 scan.bad_utf8 = true;
             }
             scan.dirty_lo_p1 = 0;
         }
         flags = next_flags;
         let lim = (base + 64).min(stop);
-        let lim_mask = if lim - base >= 64 { u64::MAX } else { (1u64 << (lim - base)) - 1 };
-        let above0 = if pos < base { u64::MAX } else { u64::MAX.checked_shl((pos - base + 1) as u32).unwrap_or(0) };
+        let lim_mask = if lim - base >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << (lim - base)) - 1
+        };
+        let above0 = if pos < base {
+            u64::MAX
+        } else {
+            u64::MAX.checked_shl((pos - base + 1) as u32).unwrap_or(0)
+        };
         let trusted = starts & !bad & lim_mask & above0;
         let bad = bad & lim_mask;
         let badm = bad & above0;
@@ -2447,7 +3011,10 @@ unsafe fn fill_loop<S: Simd>(
                 flags = F_FORCED0;
                 continue;
             }
-            match handle_bad(scan, kind, b, stop, lim, op, limit, &mut pos, &mut base, &mut flags, &mut k, trusted, bad) {
+            match handle_bad(
+                scan, kind, b, stop, lim, op, limit, &mut pos, &mut base, &mut flags, &mut k,
+                trusted, bad,
+            ) {
                 BadOutcome::Advance64 => {}
                 BadOutcome::Realigned => continue,
                 BadOutcome::Full => return k,
@@ -2464,96 +3031,434 @@ unsafe fn fill_loop<S: Simd>(
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn fill_word_neon<const I_MODE: u8>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, indiv: bool, out: &mut [u32], k: usize, limit: usize) -> usize {
-    unsafe { fill_loop::<Neon>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| word_block::<Neon, I_MODE>(a, dl, base, indiv, f, s), handle_bad_neon) }
+fn fill_word_neon<const I_MODE: u8>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    indiv: bool,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    unsafe {
+        fill_loop::<Neon>(
+            scan,
+            kind,
+            avail,
+            doc_len,
+            stop,
+            out,
+            k,
+            limit,
+            |a, dl, base, f, s| word_block::<Neon, I_MODE>(a, dl, base, indiv, f, s),
+            handle_bad_neon,
+        )
+    }
 }
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn fill_generic_neon<const K: u32, const NO_NL: bool>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    unsafe { fill_loop::<Neon>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Neon, K, NO_NL>(a, dl, base, max_digits, f, s), handle_bad_neon) }
+fn fill_generic_neon<const K: u32, const NO_NL: bool>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    unsafe {
+        fill_loop::<Neon>(
+            scan,
+            kind,
+            avail,
+            doc_len,
+            stop,
+            out,
+            k,
+            limit,
+            |a, dl, base, f, s| generic_block::<Neon, K, NO_NL>(a, dl, base, max_digits, f, s),
+            handle_bad_neon,
+        )
+    }
 }
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn fill_camel_neon<const C_MODE: u8, const K: u32>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, contractions: bool, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    unsafe { fill_loop::<Neon>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| camel_block::<Neon, C_MODE, K>(a, dl, base, contractions, max_digits, f, s), handle_bad_neon) }
+fn fill_camel_neon<const C_MODE: u8, const K: u32>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    contractions: bool,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    unsafe {
+        fill_loop::<Neon>(
+            scan,
+            kind,
+            avail,
+            doc_len,
+            stop,
+            out,
+            k,
+            limit,
+            |a, dl, base, f, s| {
+                camel_block::<Neon, C_MODE, K>(a, dl, base, contractions, max_digits, f, s)
+            },
+            handle_bad_neon,
+        )
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_word_avx512_vbmi2<const I_MODE: u8>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, indiv: bool, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx512Vbmi2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| word_block::<Avx512Vbmi2, I_MODE>(a, dl, base, indiv, f, s), handle_bad_avx512_vbmi2)
+unsafe fn fill_word_avx512_vbmi2<const I_MODE: u8>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    indiv: bool,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx512Vbmi2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| word_block::<Avx512Vbmi2, I_MODE>(a, dl, base, indiv, f, s),
+        handle_bad_avx512_vbmi2,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_generic_avx512_vbmi2<const K: u32, const NO_NL: bool>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx512Vbmi2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Avx512Vbmi2, K, NO_NL>(a, dl, base, max_digits, f, s), handle_bad_avx512_vbmi2)
+unsafe fn fill_generic_avx512_vbmi2<const K: u32, const NO_NL: bool>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx512Vbmi2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| generic_block::<Avx512Vbmi2, K, NO_NL>(a, dl, base, max_digits, f, s),
+        handle_bad_avx512_vbmi2,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_camel_avx512_vbmi2<const C_MODE: u8, const K: u32>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, contractions: bool, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx512Vbmi2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| camel_block::<Avx512Vbmi2, C_MODE, K>(a, dl, base, contractions, max_digits, f, s), handle_bad_avx512_vbmi2)
+unsafe fn fill_camel_avx512_vbmi2<const C_MODE: u8, const K: u32>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    contractions: bool,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx512Vbmi2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| {
+            camel_block::<Avx512Vbmi2, C_MODE, K>(a, dl, base, contractions, max_digits, f, s)
+        },
+        handle_bad_avx512_vbmi2,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_word_avx512<const I_MODE: u8>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, indiv: bool, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx512>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| word_block::<Avx512, I_MODE>(a, dl, base, indiv, f, s), handle_bad_avx512)
+unsafe fn fill_word_avx512<const I_MODE: u8>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    indiv: bool,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx512>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| word_block::<Avx512, I_MODE>(a, dl, base, indiv, f, s),
+        handle_bad_avx512,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_generic_avx512<const K: u32, const NO_NL: bool>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx512>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Avx512, K, NO_NL>(a, dl, base, max_digits, f, s), handle_bad_avx512)
+unsafe fn fill_generic_avx512<const K: u32, const NO_NL: bool>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx512>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| generic_block::<Avx512, K, NO_NL>(a, dl, base, max_digits, f, s),
+        handle_bad_avx512,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vl,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_camel_avx512<const C_MODE: u8, const K: u32>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, contractions: bool, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx512>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| camel_block::<Avx512, C_MODE, K>(a, dl, base, contractions, max_digits, f, s), handle_bad_avx512)
+unsafe fn fill_camel_avx512<const C_MODE: u8, const K: u32>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    contractions: bool,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx512>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| {
+            camel_block::<Avx512, C_MODE, K>(a, dl, base, contractions, max_digits, f, s)
+        },
+        handle_bad_avx512,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_word_avx2<const I_MODE: u8>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, indiv: bool, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| word_block::<Avx2, I_MODE>(a, dl, base, indiv, f, s), handle_bad_avx2)
+unsafe fn fill_word_avx2<const I_MODE: u8>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    indiv: bool,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| word_block::<Avx2, I_MODE>(a, dl, base, indiv, f, s),
+        handle_bad_avx2,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_generic_avx2<const K: u32, const NO_NL: bool>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Avx2, K, NO_NL>(a, dl, base, max_digits, f, s), handle_bad_avx2)
+unsafe fn fill_generic_avx2<const K: u32, const NO_NL: bool>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| generic_block::<Avx2, K, NO_NL>(a, dl, base, max_digits, f, s),
+        handle_bad_avx2,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt,popcnt")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_camel_avx2<const C_MODE: u8, const K: u32>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, contractions: bool, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Avx2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| camel_block::<Avx2, C_MODE, K>(a, dl, base, contractions, max_digits, f, s), handle_bad_avx2)
+unsafe fn fill_camel_avx2<const C_MODE: u8, const K: u32>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    contractions: bool,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Avx2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| {
+            camel_block::<Avx2, C_MODE, K>(a, dl, base, contractions, max_digits, f, s)
+        },
+        handle_bad_avx2,
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_word_sse2(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, indiv: bool, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Sse2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| word_block::<Sse2, 2>(a, dl, base, indiv, f, s), handle_bad_sse2)
+unsafe fn fill_word_sse2(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    indiv: bool,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Sse2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| word_block::<Sse2, 2>(a, dl, base, indiv, f, s),
+        handle_bad_sse2,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_generic_sse2<const NO_NL: bool>(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Sse2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Sse2, { u32::MAX }, NO_NL>(a, dl, base, max_digits, f, s), handle_bad_sse2)
+unsafe fn fill_generic_sse2<const NO_NL: bool>(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Sse2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| {
+            generic_block::<Sse2, { u32::MAX }, NO_NL>(a, dl, base, max_digits, f, s)
+        },
+        handle_bad_sse2,
+    )
 }
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn fill_camel_sse2(scan: &mut Scan, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, contractions: bool, max_digits: u32, out: &mut [u32], k: usize, limit: usize) -> usize {
-    fill_loop::<Sse2>(scan, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| camel_block::<Sse2, 2, { u32::MAX }>(a, dl, base, contractions, max_digits, f, s), handle_bad_sse2)
+unsafe fn fill_camel_sse2(
+    scan: &mut Scan,
+    kind: Pretok,
+    avail: &[u8],
+    doc_len: usize,
+    stop: usize,
+    contractions: bool,
+    max_digits: u32,
+    out: &mut [u32],
+    k: usize,
+    limit: usize,
+) -> usize {
+    fill_loop::<Sse2>(
+        scan,
+        kind,
+        avail,
+        doc_len,
+        stop,
+        out,
+        k,
+        limit,
+        |a, dl, base, f, s| {
+            camel_block::<Sse2, 2, { u32::MAX }>(a, dl, base, contractions, max_digits, f, s)
+        },
+        handle_bad_sse2,
+    )
 }
 
 impl Scan {
@@ -2601,7 +3506,15 @@ impl Scan {
     /// `stop`; returns the new length. `out.len() >= limit + SCAN_SLACK`,
     /// `b.len() <= u32::MAX`.
     #[inline]
-    pub fn fill(&mut self, kind: Pretok, b: &[u8], stop: usize, out: &mut [u32], k: usize, limit: usize) -> usize {
+    pub fn fill(
+        &mut self,
+        kind: Pretok,
+        b: &[u8],
+        stop: usize,
+        out: &mut [u32],
+        k: usize,
+        limit: usize,
+    ) -> usize {
         self.fill_in(kind, b, b.len(), stop, out, k, limit)
     }
 
@@ -2610,69 +3523,437 @@ impl Scan {
     /// zero-copy 64-byte SIMD loads even on document tails.
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    pub fn fill_in(&mut self, kind: Pretok, avail: &[u8], doc_len: usize, stop: usize, out: &mut [u32], k: usize, limit: usize) -> usize {
+    pub fn fill_in(
+        &mut self,
+        kind: Pretok,
+        avail: &[u8],
+        doc_len: usize,
+        stop: usize,
+        out: &mut [u32],
+        k: usize,
+        limit: usize,
+    ) -> usize {
         assert!(out.len() >= limit + SCAN_SLACK);
         debug_assert!(stop <= doc_len && doc_len <= avail.len());
         #[cfg(target_arch = "aarch64")]
         return match kind {
-            Pretok::Word(false) => fill_word_neon::<0>(self, kind, avail, doc_len, stop, false, out, k, limit),
-            Pretok::Word(true) => fill_word_neon::<1>(self, kind, avail, doc_len, stop, true, out, k, limit),
-            Pretok::Generic { max_digits: 3, no_nl: false, .. } => fill_generic_neon::<3, false>(self, kind, avail, doc_len, stop, 3, out, k, limit),
-            Pretok::Generic { max_digits: 1, no_nl: false, .. } => fill_generic_neon::<1, false>(self, kind, avail, doc_len, stop, 1, out, k, limit),
-            Pretok::Generic { max_digits: 1, no_nl: true, .. } => fill_generic_neon::<1, true>(self, kind, avail, doc_len, stop, 1, out, k, limit),
-            Pretok::Generic { max_digits, no_nl: false, .. } => fill_generic_neon::<{ u32::MAX }, false>(self, kind, avail, doc_len, stop, max_digits, out, k, limit),
-            Pretok::Generic { max_digits, no_nl: true, .. } => fill_generic_neon::<{ u32::MAX }, true>(self, kind, avail, doc_len, stop, max_digits, out, k, limit),
-            Pretok::CamelCase { contractions: true, max_digits: 3 } => fill_camel_neon::<1, 3>(self, kind, avail, doc_len, stop, true, 3, out, k, limit),
-            Pretok::CamelCase { contractions, max_digits } => fill_camel_neon::<2, { u32::MAX }>(self, kind, avail, doc_len, stop, contractions, max_digits, out, k, limit),
+            Pretok::Word(false) => {
+                fill_word_neon::<0>(self, kind, avail, doc_len, stop, false, out, k, limit)
+            }
+            Pretok::Word(true) => {
+                fill_word_neon::<1>(self, kind, avail, doc_len, stop, true, out, k, limit)
+            }
+            Pretok::Generic {
+                max_digits: 3,
+                no_nl: false,
+                ..
+            } => fill_generic_neon::<3, false>(self, kind, avail, doc_len, stop, 3, out, k, limit),
+            Pretok::Generic {
+                max_digits: 1,
+                no_nl: false,
+                ..
+            } => fill_generic_neon::<1, false>(self, kind, avail, doc_len, stop, 1, out, k, limit),
+            Pretok::Generic {
+                max_digits: 1,
+                no_nl: true,
+                ..
+            } => fill_generic_neon::<1, true>(self, kind, avail, doc_len, stop, 1, out, k, limit),
+            Pretok::Generic {
+                max_digits,
+                no_nl: false,
+                ..
+            } => fill_generic_neon::<{ u32::MAX }, false>(
+                self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+            ),
+            Pretok::Generic {
+                max_digits,
+                no_nl: true,
+                ..
+            } => fill_generic_neon::<{ u32::MAX }, true>(
+                self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+            ),
+            Pretok::CamelCase {
+                contractions: true,
+                max_digits: 3,
+            } => fill_camel_neon::<1, 3>(self, kind, avail, doc_len, stop, true, 3, out, k, limit),
+            Pretok::CamelCase {
+                contractions,
+                max_digits,
+            } => fill_camel_neon::<2, { u32::MAX }>(
+                self,
+                kind,
+                avail,
+                doc_len,
+                stop,
+                contractions,
+                max_digits,
+                out,
+                k,
+                limit,
+            ),
         };
         #[cfg(target_arch = "x86_64")]
         return match x86_tier() {
             4 => match kind {
-                Pretok::Word(false) => unsafe { fill_word_avx512_vbmi2::<0>(self, kind, avail, doc_len, stop, false, out, k, limit) },
-                Pretok::Word(true) => unsafe { fill_word_avx512_vbmi2::<1>(self, kind, avail, doc_len, stop, true, out, k, limit) },
-                Pretok::Generic { max_digits: 3, no_nl: false, .. } => unsafe { fill_generic_avx512_vbmi2::<3, false>(self, kind, avail, doc_len, stop, 3, out, k, limit) },
-                Pretok::Generic { max_digits: 1, no_nl: false, .. } => unsafe { fill_generic_avx512_vbmi2::<1, false>(self, kind, avail, doc_len, stop, 1, out, k, limit) },
-                Pretok::Generic { max_digits: 1, no_nl: true, .. } => unsafe { fill_generic_avx512_vbmi2::<1, true>(self, kind, avail, doc_len, stop, 1, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: false, .. } => unsafe { fill_generic_avx512_vbmi2::<{ u32::MAX }, false>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: true, .. } => unsafe { fill_generic_avx512_vbmi2::<{ u32::MAX }, true>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::CamelCase { contractions: true, max_digits: 3 } => unsafe { fill_camel_avx512_vbmi2::<1, 3>(self, kind, avail, doc_len, stop, true, 3, out, k, limit) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { fill_camel_avx512_vbmi2::<2, { u32::MAX }>(self, kind, avail, doc_len, stop, contractions, max_digits, out, k, limit) },
+                Pretok::Word(false) => unsafe {
+                    fill_word_avx512_vbmi2::<0>(
+                        self, kind, avail, doc_len, stop, false, out, k, limit,
+                    )
+                },
+                Pretok::Word(true) => unsafe {
+                    fill_word_avx512_vbmi2::<1>(
+                        self, kind, avail, doc_len, stop, true, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 3,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512_vbmi2::<3, false>(
+                        self, kind, avail, doc_len, stop, 3, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 1,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512_vbmi2::<1, false>(
+                        self, kind, avail, doc_len, stop, 1, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 1,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512_vbmi2::<1, true>(
+                        self, kind, avail, doc_len, stop, 1, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512_vbmi2::<{ u32::MAX }, false>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512_vbmi2::<{ u32::MAX }, true>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions: true,
+                    max_digits: 3,
+                } => unsafe {
+                    fill_camel_avx512_vbmi2::<1, 3>(
+                        self, kind, avail, doc_len, stop, true, 3, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe {
+                    fill_camel_avx512_vbmi2::<2, { u32::MAX }>(
+                        self,
+                        kind,
+                        avail,
+                        doc_len,
+                        stop,
+                        contractions,
+                        max_digits,
+                        out,
+                        k,
+                        limit,
+                    )
+                },
             },
             3 => match kind {
-                Pretok::Word(false) => unsafe { fill_word_avx512::<0>(self, kind, avail, doc_len, stop, false, out, k, limit) },
-                Pretok::Word(true) => unsafe { fill_word_avx512::<1>(self, kind, avail, doc_len, stop, true, out, k, limit) },
-                Pretok::Generic { max_digits: 3, no_nl: false, .. } => unsafe { fill_generic_avx512::<3, false>(self, kind, avail, doc_len, stop, 3, out, k, limit) },
-                Pretok::Generic { max_digits: 1, no_nl: false, .. } => unsafe { fill_generic_avx512::<1, false>(self, kind, avail, doc_len, stop, 1, out, k, limit) },
-                Pretok::Generic { max_digits: 1, no_nl: true, .. } => unsafe { fill_generic_avx512::<1, true>(self, kind, avail, doc_len, stop, 1, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: false, .. } => unsafe { fill_generic_avx512::<{ u32::MAX }, false>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: true, .. } => unsafe { fill_generic_avx512::<{ u32::MAX }, true>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::CamelCase { contractions: true, max_digits: 3 } => unsafe { fill_camel_avx512::<1, 3>(self, kind, avail, doc_len, stop, true, 3, out, k, limit) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { fill_camel_avx512::<2, { u32::MAX }>(self, kind, avail, doc_len, stop, contractions, max_digits, out, k, limit) },
+                Pretok::Word(false) => unsafe {
+                    fill_word_avx512::<0>(self, kind, avail, doc_len, stop, false, out, k, limit)
+                },
+                Pretok::Word(true) => unsafe {
+                    fill_word_avx512::<1>(self, kind, avail, doc_len, stop, true, out, k, limit)
+                },
+                Pretok::Generic {
+                    max_digits: 3,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512::<3, false>(
+                        self, kind, avail, doc_len, stop, 3, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 1,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512::<1, false>(
+                        self, kind, avail, doc_len, stop, 1, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 1,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512::<1, true>(
+                        self, kind, avail, doc_len, stop, 1, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512::<{ u32::MAX }, false>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_avx512::<{ u32::MAX }, true>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions: true,
+                    max_digits: 3,
+                } => unsafe {
+                    fill_camel_avx512::<1, 3>(
+                        self, kind, avail, doc_len, stop, true, 3, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe {
+                    fill_camel_avx512::<2, { u32::MAX }>(
+                        self,
+                        kind,
+                        avail,
+                        doc_len,
+                        stop,
+                        contractions,
+                        max_digits,
+                        out,
+                        k,
+                        limit,
+                    )
+                },
             },
             2 => match kind {
-                Pretok::Word(false) => unsafe { fill_word_avx2::<0>(self, kind, avail, doc_len, stop, false, out, k, limit) },
-                Pretok::Word(true) => unsafe { fill_word_avx2::<1>(self, kind, avail, doc_len, stop, true, out, k, limit) },
-                Pretok::Generic { max_digits: 3, no_nl: false, .. } => unsafe { fill_generic_avx2::<3, false>(self, kind, avail, doc_len, stop, 3, out, k, limit) },
-                Pretok::Generic { max_digits: 1, no_nl: false, .. } => unsafe { fill_generic_avx2::<1, false>(self, kind, avail, doc_len, stop, 1, out, k, limit) },
-                Pretok::Generic { max_digits: 1, no_nl: true, .. } => unsafe { fill_generic_avx2::<1, true>(self, kind, avail, doc_len, stop, 1, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: false, .. } => unsafe { fill_generic_avx2::<{ u32::MAX }, false>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: true, .. } => unsafe { fill_generic_avx2::<{ u32::MAX }, true>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::CamelCase { contractions: true, max_digits: 3 } => unsafe { fill_camel_avx2::<1, 3>(self, kind, avail, doc_len, stop, true, 3, out, k, limit) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { fill_camel_avx2::<2, { u32::MAX }>(self, kind, avail, doc_len, stop, contractions, max_digits, out, k, limit) },
+                Pretok::Word(false) => unsafe {
+                    fill_word_avx2::<0>(self, kind, avail, doc_len, stop, false, out, k, limit)
+                },
+                Pretok::Word(true) => unsafe {
+                    fill_word_avx2::<1>(self, kind, avail, doc_len, stop, true, out, k, limit)
+                },
+                Pretok::Generic {
+                    max_digits: 3,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx2::<3, false>(
+                        self, kind, avail, doc_len, stop, 3, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 1,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx2::<1, false>(
+                        self, kind, avail, doc_len, stop, 1, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits: 1,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_avx2::<1, true>(self, kind, avail, doc_len, stop, 1, out, k, limit)
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_avx2::<{ u32::MAX }, false>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_avx2::<{ u32::MAX }, true>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions: true,
+                    max_digits: 3,
+                } => unsafe {
+                    fill_camel_avx2::<1, 3>(
+                        self, kind, avail, doc_len, stop, true, 3, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe {
+                    fill_camel_avx2::<2, { u32::MAX }>(
+                        self,
+                        kind,
+                        avail,
+                        doc_len,
+                        stop,
+                        contractions,
+                        max_digits,
+                        out,
+                        k,
+                        limit,
+                    )
+                },
             },
             _ => match kind {
-                Pretok::Word(indiv) => unsafe { fill_word_sse2(self, kind, avail, doc_len, stop, indiv, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: false, .. } => unsafe { fill_generic_sse2::<false>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::Generic { max_digits, no_nl: true, .. } => unsafe { fill_generic_sse2::<true>(self, kind, avail, doc_len, stop, max_digits, out, k, limit) },
-                Pretok::CamelCase { contractions, max_digits } => unsafe { fill_camel_sse2(self, kind, avail, doc_len, stop, contractions, max_digits, out, k, limit) },
+                Pretok::Word(indiv) => unsafe {
+                    fill_word_sse2(self, kind, avail, doc_len, stop, indiv, out, k, limit)
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: false,
+                    ..
+                } => unsafe {
+                    fill_generic_sse2::<false>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::Generic {
+                    max_digits,
+                    no_nl: true,
+                    ..
+                } => unsafe {
+                    fill_generic_sse2::<true>(
+                        self, kind, avail, doc_len, stop, max_digits, out, k, limit,
+                    )
+                },
+                Pretok::CamelCase {
+                    contractions,
+                    max_digits,
+                } => unsafe {
+                    fill_camel_sse2(
+                        self,
+                        kind,
+                        avail,
+                        doc_len,
+                        stop,
+                        contractions,
+                        max_digits,
+                        out,
+                        k,
+                        limit,
+                    )
+                },
             },
         };
         #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         match kind {
-            Pretok::Word(indiv) => unsafe { fill_loop::<Scalar>(self, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| word_block::<Scalar, 2>(a, dl, base, indiv, f, s), handle_bad_scalar) },
-            Pretok::Generic { max_digits, no_nl: false, .. } => unsafe { fill_loop::<Scalar>(self, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Scalar, { u32::MAX }, false>(a, dl, base, max_digits, f, s), handle_bad_scalar) },
-            Pretok::Generic { max_digits, no_nl: true, .. } => unsafe { fill_loop::<Scalar>(self, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| generic_block::<Scalar, { u32::MAX }, true>(a, dl, base, max_digits, f, s), handle_bad_scalar) },
-            Pretok::CamelCase { contractions, max_digits } => unsafe { fill_loop::<Scalar>(self, kind, avail, doc_len, stop, out, k, limit, |a, dl, base, f, s| camel_block::<Scalar, 2, { u32::MAX }>(a, dl, base, contractions, max_digits, f, s), handle_bad_scalar) },
+            Pretok::Word(indiv) => unsafe {
+                fill_loop::<Scalar>(
+                    self,
+                    kind,
+                    avail,
+                    doc_len,
+                    stop,
+                    out,
+                    k,
+                    limit,
+                    |a, dl, base, f, s| word_block::<Scalar, 2>(a, dl, base, indiv, f, s),
+                    handle_bad_scalar,
+                )
+            },
+            Pretok::Generic {
+                max_digits,
+                no_nl: false,
+                ..
+            } => unsafe {
+                fill_loop::<Scalar>(
+                    self,
+                    kind,
+                    avail,
+                    doc_len,
+                    stop,
+                    out,
+                    k,
+                    limit,
+                    |a, dl, base, f, s| {
+                        generic_block::<Scalar, { u32::MAX }, false>(a, dl, base, max_digits, f, s)
+                    },
+                    handle_bad_scalar,
+                )
+            },
+            Pretok::Generic {
+                max_digits,
+                no_nl: true,
+                ..
+            } => unsafe {
+                fill_loop::<Scalar>(
+                    self,
+                    kind,
+                    avail,
+                    doc_len,
+                    stop,
+                    out,
+                    k,
+                    limit,
+                    |a, dl, base, f, s| {
+                        generic_block::<Scalar, { u32::MAX }, true>(a, dl, base, max_digits, f, s)
+                    },
+                    handle_bad_scalar,
+                )
+            },
+            Pretok::CamelCase {
+                contractions,
+                max_digits,
+            } => unsafe {
+                fill_loop::<Scalar>(
+                    self,
+                    kind,
+                    avail,
+                    doc_len,
+                    stop,
+                    out,
+                    k,
+                    limit,
+                    |a, dl, base, f, s| {
+                        camel_block::<Scalar, 2, { u32::MAX }>(
+                            a,
+                            dl,
+                            base,
+                            contractions,
+                            max_digits,
+                            f,
+                            s,
+                        )
+                    },
+                    handle_bad_scalar,
+                )
+            },
         }
     }
 }
@@ -2695,27 +3976,68 @@ mod tests {
     use crate::pretok::slow_chunk_end;
 
     fn lcg(s: &mut u64) -> u64 {
-        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         *s >> 33
     }
 
     fn iters() -> usize {
-        std::env::var("BLOCKSCAN_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20000)
+        std::env::var("BLOCKSCAN_ITERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20000)
     }
 
     const KINDS: [Pretok; 12] = [
-        Pretok::Generic { max_digits: 0, marks: false, no_nl: false },
-        Pretok::Generic { max_digits: 1, marks: false, no_nl: false },
-        Pretok::Generic { max_digits: 1, marks: false, no_nl: true },
-        Pretok::Generic { max_digits: 3, marks: false, no_nl: false },
-        Pretok::Generic { max_digits: 3, marks: true, no_nl: false },
-        Pretok::CamelCase { contractions: true, max_digits: 3 },
-        Pretok::CamelCase { contractions: false, max_digits: 3 },
-        Pretok::CamelCase { contractions: true, max_digits: 0 },
-        Pretok::CamelCase { contractions: true, max_digits: 1 },
+        Pretok::Generic {
+            max_digits: 0,
+            marks: false,
+            no_nl: false,
+        },
+        Pretok::Generic {
+            max_digits: 1,
+            marks: false,
+            no_nl: false,
+        },
+        Pretok::Generic {
+            max_digits: 1,
+            marks: false,
+            no_nl: true,
+        },
+        Pretok::Generic {
+            max_digits: 3,
+            marks: false,
+            no_nl: false,
+        },
+        Pretok::Generic {
+            max_digits: 3,
+            marks: true,
+            no_nl: false,
+        },
+        Pretok::CamelCase {
+            contractions: true,
+            max_digits: 3,
+        },
+        Pretok::CamelCase {
+            contractions: false,
+            max_digits: 3,
+        },
+        Pretok::CamelCase {
+            contractions: true,
+            max_digits: 0,
+        },
+        Pretok::CamelCase {
+            contractions: true,
+            max_digits: 1,
+        },
         Pretok::Word(false),
         Pretok::Word(true),
-        Pretok::Generic { max_digits: 2, marks: false, no_nl: false },
+        Pretok::Generic {
+            max_digits: 2,
+            marks: false,
+            no_nl: false,
+        },
     ];
 
     #[test]
@@ -2730,7 +4052,11 @@ mod tests {
     }
 
     fn first_diff(got: &[(usize, usize)], want: &[(usize, usize)], b: &[u8]) -> String {
-        let i = got.iter().zip(want).position(|(g, w)| g != w).unwrap_or(got.len().min(want.len()));
+        let i = got
+            .iter()
+            .zip(want)
+            .position(|(g, w)| g != w)
+            .unwrap_or(got.len().min(want.len()));
         let a = want.get(i).or(got.get(i)).map(|x| x.0).unwrap_or(0);
         let lo = a.saturating_sub(12);
         let hi = (a + 12).min(b.len());
@@ -2742,35 +4068,207 @@ mod tests {
 
     fn random_text(seed: &mut u64) -> String {
         const POOL: &[&str] = &[
-            "a", "b", "Z", "Q", "hello", "World", "HTTPServer", "camelCase", "aB", "x", "'s",
-            "'S", "'t", "'ll", "'LL", "'lL", "'ve", "'Re", "'d", "'m", "'M", "'", "''", "'x",
-            "0", "7", "123", "4567", "89012", " ", "  ", "   ", "\t", "\n", "\r\n", "\r", "\x0b",
-            "\x0c", " \n", "\n\n", ".", ",", "!", "?", "/", "//", "-", "(", ")", "\"", "#",
-            "\x01", "\x7f", "é", "É", "漢", "\u{0301}", "\u{00a0}", "\u{3000}", "\u{0663}",
-            "½", "€", "😀", "\u{0085}", "\u{2028}", "ǅ", "ʰ",
-            "’", "‘", "“", "”", "—", "–", "…", "•", "‰", "‾", "‿", "×", "÷", "ß", "ÿ", "À",
-            "Ö", "ø", "\u{2000}", "\u{200a}", "\u{200b}", "\u{2029}", "\u{202f}",
-            "\u{205f}", "\u{2070}", "\u{2071}", "don’t", " “Hi”", "café", " é", "’s", "a’",
+            "a",
+            "b",
+            "Z",
+            "Q",
+            "hello",
+            "World",
+            "HTTPServer",
+            "camelCase",
+            "aB",
+            "x",
+            "'s",
+            "'S",
+            "'t",
+            "'ll",
+            "'LL",
+            "'lL",
+            "'ve",
+            "'Re",
+            "'d",
+            "'m",
+            "'M",
+            "'",
+            "''",
+            "'x",
+            "0",
+            "7",
+            "123",
+            "4567",
+            "89012",
+            " ",
+            "  ",
+            "   ",
+            "\t",
+            "\n",
+            "\r\n",
+            "\r",
+            "\x0b",
+            "\x0c",
+            " \n",
+            "\n\n",
+            ".",
+            ",",
+            "!",
+            "?",
+            "/",
+            "//",
+            "-",
+            "(",
+            ")",
+            "\"",
+            "#",
+            "\x01",
+            "\x7f",
+            "é",
+            "É",
+            "漢",
+            "\u{0301}",
+            "\u{00a0}",
+            "\u{3000}",
+            "\u{0663}",
+            "½",
+            "€",
+            "😀",
+            "\u{0085}",
+            "\u{2028}",
+            "ǅ",
+            "ʰ",
+            "’",
+            "‘",
+            "“",
+            "”",
+            "—",
+            "–",
+            "…",
+            "•",
+            "‰",
+            "‾",
+            "‿",
+            "×",
+            "÷",
+            "ß",
+            "ÿ",
+            "À",
+            "Ö",
+            "ø",
+            "\u{2000}",
+            "\u{200a}",
+            "\u{200b}",
+            "\u{2029}",
+            "\u{202f}",
+            "\u{205f}",
+            "\u{2070}",
+            "\u{2071}",
+            "don’t",
+            " “Hi”",
+            "café",
+            " é",
+            "’s",
+            "a’",
         ];
         let n = (lcg(seed) % 200) as usize;
-        (0..n).map(|_| POOL[(lcg(seed) as usize) % POOL.len()]).collect()
+        (0..n)
+            .map(|_| POOL[(lcg(seed) as usize) % POOL.len()])
+            .collect()
     }
 
     fn ascii_text(seed: &mut u64) -> String {
         const POOL: &[&str] = &[
-            " the", " quick", " Brown", " fox", "jumps", " over", ",", ".", "!", "?", " (", ")",
-            "\"", " \"", "'s", "'t", "'re", "'LL", "'lL", "'d", "'m", " '", "''", "'x", "don",
-            "it", " 1", "2", " 2024", "123456", "7", "\n", "\n\n", " \n", "\t", "  ", "   ",
-            "\r\n", "#", "//", "/", ";\n//", "->", "==", " = ", "x_y", "(a)", "[0]", "{", "}",
-            ";", ":", "--", "...", "a", "B", "Z", "'", " .", "\x0b", "\x0c", "HTTPServer",
-            "camelCase", "getX", "ABc", "é", "\u{a0}", "½", "’", " “", "”", "—", " –",
-            "…", "×", "÷", "café", "Ö", "\u{2028}", "\u{202f}", "\u{200b}", "’s", "‘",
+            " the",
+            " quick",
+            " Brown",
+            " fox",
+            "jumps",
+            " over",
+            ",",
+            ".",
+            "!",
+            "?",
+            " (",
+            ")",
+            "\"",
+            " \"",
+            "'s",
+            "'t",
+            "'re",
+            "'LL",
+            "'lL",
+            "'d",
+            "'m",
+            " '",
+            "''",
+            "'x",
+            "don",
+            "it",
+            " 1",
+            "2",
+            " 2024",
+            "123456",
+            "7",
+            "\n",
+            "\n\n",
+            " \n",
+            "\t",
+            "  ",
+            "   ",
+            "\r\n",
+            "#",
+            "//",
+            "/",
+            ";\n//",
+            "->",
+            "==",
+            " = ",
+            "x_y",
+            "(a)",
+            "[0]",
+            "{",
+            "}",
+            ";",
+            ":",
+            "--",
+            "...",
+            "a",
+            "B",
+            "Z",
+            "'",
+            " .",
+            "\x0b",
+            "\x0c",
+            "HTTPServer",
+            "camelCase",
+            "getX",
+            "ABc",
+            "é",
+            "\u{a0}",
+            "½",
+            "’",
+            " “",
+            "”",
+            "—",
+            " –",
+            "…",
+            "×",
+            "÷",
+            "café",
+            "Ö",
+            "\u{2028}",
+            "\u{202f}",
+            "\u{200b}",
+            "’s",
+            "‘",
         ];
         let n = (lcg(seed) % 600) as usize;
         (0..n)
             .map(|_| {
                 let i = (lcg(seed) as usize) % POOL.len();
-                if POOL[i].is_ascii() || lcg(seed) % 8 == 0 { POOL[i] } else { " " }
+                if POOL[i].is_ascii() || lcg(seed) % 8 == 0 {
+                    POOL[i]
+                } else {
+                    " "
+                }
             })
             .collect()
     }
@@ -2795,10 +4293,19 @@ mod tests {
                 let mut a = 0usize;
                 loop {
                     let k = sc.fill(kind, b, b.len(), &mut out, 0, lim);
-                    if k == 0 { break; }
-                    for &e in &out[..k] { got3.push((a, e as usize)); a = e as usize; }
+                    if k == 0 {
+                        break;
+                    }
+                    for &e in &out[..k] {
+                        got3.push((a, e as usize));
+                        a = e as usize;
+                    }
                 }
-                assert!(got3 == want, "Scan[{lim}] {kind:?} {}", first_diff(&got3, &want, b));
+                assert!(
+                    got3 == want,
+                    "Scan[{lim}] {kind:?} {}",
+                    first_diff(&got3, &want, b)
+                );
             }
             for frac in [5usize, 2] {
                 if want.len() > 10 {
@@ -2806,8 +4313,16 @@ mod tests {
                     let s1 = want[want.len() - 2].0;
                     let mut got2 = Vec::new();
                     chunks(kind, b, s0, s1, |a, e| got2.push((a, e)));
-                    let want2: Vec<_> = want.iter().copied().filter(|&(a, _)| a >= s0 && a < s1).collect();
-                    assert!(got2 == want2, "[{s0},{s1}) {kind:?} {}", first_diff(&got2, &want2, b));
+                    let want2: Vec<_> = want
+                        .iter()
+                        .copied()
+                        .filter(|&(a, _)| a >= s0 && a < s1)
+                        .collect();
+                    assert!(
+                        got2 == want2,
+                        "[{s0},{s1}) {kind:?} {}",
+                        first_diff(&got2, &want2, b)
+                    );
                 }
             }
         }
@@ -2824,7 +4339,9 @@ mod tests {
     fn soup_text(seed: &mut u64) -> String {
         const C: &[u8] = b"/ /\n\r''sStTlLeErRvVdDmMaAxX19 \t.,;\x0b\x0c";
         let n = (lcg(seed) % 400) as usize;
-        (0..n).map(|_| C[(lcg(seed) as usize) % C.len()] as char).collect()
+        (0..n)
+            .map(|_| C[(lcg(seed) as usize) % C.len()] as char)
+            .collect()
     }
 
     #[test]
@@ -2837,24 +4354,33 @@ mod tests {
 
     #[test]
     fn block_scan_equals_serial_unisoup() {
-        const C: &[char] = &['’', '“', '—', '…', 'é', 'Ö', '×', '÷', ' ', ' ', 'a', 's', 't', 'Z', '1', '9',
-            '.', '\'', '\n', '\r', '\t', '/', '\u{a0}', '\u{2028}', '\u{202f}', '\u{200b}', '\u{2000}', '漢'];
+        const C: &[char] = &[
+            '’', '“', '—', '…', 'é', 'Ö', '×', '÷', ' ', ' ', 'a', 's', 't', 'Z', '1', '9', '.',
+            '\'', '\n', '\r', '\t', '/', '\u{a0}', '\u{2028}', '\u{202f}', '\u{200b}', '\u{2000}',
+            '漢',
+        ];
         let mut seed = 4242u64;
         for _ in 0..iters() {
             let n = (lcg(&mut seed) % 300) as usize;
-            let t: String = (0..n).map(|_| C[(lcg(&mut seed) as usize) % C.len()]).collect();
+            let t: String = (0..n)
+                .map(|_| C[(lcg(&mut seed) as usize) % C.len()])
+                .collect();
             check(&t);
         }
     }
 
     #[test]
     fn block_scan_equals_serial_casesoup() {
-        const C: &[char] = &['a', 'Z', 's', 'T', 'é', 'É', 'Ö', 'ø', 'ß', 'ÿ', 'À', 'Þ', '×', '÷', '\'', '’',
-            '—', ' ', ' ', '/', '\n', '1', '.', 'l', 'L', 'v', 'e', 'R', 'd', 'M'];
+        const C: &[char] = &[
+            'a', 'Z', 's', 'T', 'é', 'É', 'Ö', 'ø', 'ß', 'ÿ', 'À', 'Þ', '×', '÷', '\'', '’', '—',
+            ' ', ' ', '/', '\n', '1', '.', 'l', 'L', 'v', 'e', 'R', 'd', 'M',
+        ];
         let mut seed = 31337u64;
         for _ in 0..iters() {
             let n = (lcg(&mut seed) % 300) as usize;
-            let t: String = (0..n).map(|_| C[(lcg(&mut seed) as usize) % C.len()]).collect();
+            let t: String = (0..n)
+                .map(|_| C[(lcg(&mut seed) as usize) % C.len()])
+                .collect();
             check(&t);
         }
     }
@@ -2927,7 +4453,9 @@ mod tests {
         for &raw in cases {
             let is_valid = std::str::from_utf8(raw).is_ok();
             let mut avail = raw.to_vec();
-            avail.extend_from_slice(b" padding padding padding padding padding padding padding padding");
+            avail.extend_from_slice(
+                b" padding padding padding padding padding padding padding padding",
+            );
             for &kind in &[KINDS[2], KINDS[4], KINDS[8]] {
                 let mut sc = Scan::new_checked(0, true);
                 let mut out = vec![0u32; 256 + SCAN_SLACK];
@@ -2937,7 +4465,11 @@ mod tests {
                         break;
                     }
                 }
-                assert_eq!(sc.finish_utf8(raw, raw.len()), is_valid, "utf8 mismatch for {raw:?} on {kind:?}");
+                assert_eq!(
+                    sc.finish_utf8(raw, raw.len()),
+                    is_valid,
+                    "utf8 mismatch for {raw:?} on {kind:?}"
+                );
             }
         }
         // 3. Random valid & invalid byte strings (len 1..200) must match std::str::from_utf8 100%.
@@ -2968,7 +4500,11 @@ mod tests {
                     break;
                 }
             }
-            assert_eq!(sc.finish_utf8(&buf, buf.len()), want_ok, "random utf8 mismatch len={len}");
+            assert_eq!(
+                sc.finish_utf8(&buf, buf.len()),
+                want_ok,
+                "random utf8 mismatch len={len}"
+            );
         }
     }
 }
@@ -2984,8 +4520,15 @@ mod perf {
         let data = std::fs::read(path).unwrap();
         let b = &data[..data.len().min(30_000_000)];
         for kind in [
-            Pretok::Generic { max_digits: 3, marks: false, no_nl: false },
-            Pretok::CamelCase { contractions: true, max_digits: 3 },
+            Pretok::Generic {
+                max_digits: 3,
+                marks: false,
+                no_nl: false,
+            },
+            Pretok::CamelCase {
+                contractions: true,
+                max_digits: 3,
+            },
             Pretok::Word(false),
         ] {
             let mut best = (f64::MAX, f64::MAX, f64::MAX);
@@ -3009,7 +4552,9 @@ mod perf {
                 let mut out = vec![0u32; 256 + SCAN_SLACK];
                 loop {
                     let k = sc.fill(kind, b, b.len(), &mut out, 0, 256);
-                    if k == 0 { break; }
+                    if k == 0 {
+                        break;
+                    }
                     n3 += k;
                 }
                 best.2 = best.2.min(t.elapsed().as_secs_f64());

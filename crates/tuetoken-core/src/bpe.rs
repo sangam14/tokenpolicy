@@ -111,7 +111,11 @@ impl MergeMap {
         Self::new_with_opts(merges, false, false)
     }
 
-    pub fn new_with_opts(merges: &[(u32, u32, u32)], allow_par: bool, allow_dense_remap: bool) -> Self {
+    pub fn new_with_opts(
+        merges: &[(u32, u32, u32)],
+        allow_par: bool,
+        allow_dense_remap: bool,
+    ) -> Self {
         let mut max_tok = 255usize;
         let tg0 = merges.first().map_or(0, |&(_, _, tg)| tg);
         let mut linear_ok = !merges.is_empty();
@@ -139,13 +143,16 @@ impl MergeMap {
         // Selecting the top-1024 highest-degree merge tokens and packing `dense_id`
         // directly into bits 19..30 of `targets[rank]` gives 3-35x more L2-direct
         // dense coverage with ZERO extra loads in the hot merge loop!
-        let use_dense_remap =
-            allow_dense_remap && !linear_ok && use_packed && vocab_n <= (1 << 19);
+        let use_dense_remap = allow_dense_remap && !linear_ok && use_packed && vocab_n <= (1 << 19);
         let dense_id: Vec<u16> = if use_dense_remap {
             let mut deg = vec![0u32; vocab_n];
             for (i, &(t1, t2, _)) in merges.iter().enumerate() {
                 // Prioritize early (<65534) merges that fit in `dense` without overflow.
-                let w = if i < DENSE_OVERFLOW as usize { 4u32 } else { 1u32 };
+                let w = if i < DENSE_OVERFLOW as usize {
+                    4u32
+                } else {
+                    1u32
+                };
                 unsafe {
                     *deg.get_unchecked_mut(t1 as usize) += w;
                     *deg.get_unchecked_mut(t2 as usize) += w;
@@ -158,9 +165,7 @@ impl MergeMap {
                 .collect();
             let lim = DENSE_N as usize;
             if cand.len() > lim {
-                cand.select_nth_unstable_by(lim, |a, b| {
-                    b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
-                });
+                cand.select_nth_unstable_by(lim, |a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
                 cand.truncate(lim);
             }
             let mut map_id = vec![DENSE_N as u16; vocab_n];
@@ -200,7 +205,8 @@ impl MergeMap {
         };
 
         let mut can_lr = vec![0u8; (vocab_n + 3) >> 2];
-        let mut dense = crate::chunk_table::HugeVec::<u16>::filled_byte(1usize << (DENSE_BITS * 2), 0xFF);
+        let mut dense =
+            crate::chunk_table::HugeVec::<u16>::filled_byte(1usize << (DENSE_BITS * 2), 0xFF);
         let mut has_dense_overflow = false;
         let total_nb = (cap >> 3).max(16);
         let mask = cap - 1;
@@ -243,26 +249,28 @@ impl MergeMap {
             (u32::MAX, total_nb, 0)
         };
         let hot_shift = 64 - hot_nb.trailing_zeros();
-        let cold_shift = if cold_nb != 0 { 64 - cold_nb.trailing_zeros() } else { hot_shift };
+        let cold_shift = if cold_nb != 0 {
+            64 - cold_nb.trailing_zeros()
+        } else {
+            hot_shift
+        };
 
-        let insert_no_wrap = |vec: &mut Vec<MergeBucket>, mut b: usize, kh: u64, r: u32| {
-            'ins: loop {
-                if b + 1 >= vec.len() {
-                    vec.push(MergeBucket([0u64; 8]));
-                }
-                let buck = &mut vec[b].0;
-                for slot in buck.iter_mut() {
-                    let e = *slot;
-                    if e == 0 {
-                        *slot = kh | (r as u64 + 1);
-                        break 'ins;
-                    }
-                    if (e & PACK_KEY_MASK) == kh {
-                        break 'ins;
-                    }
-                }
-                b += 1;
+        let insert_no_wrap = |vec: &mut Vec<MergeBucket>, mut b: usize, kh: u64, r: u32| 'ins: loop {
+            if b + 1 >= vec.len() {
+                vec.push(MergeBucket([0u64; 8]));
             }
+            let buck = &mut vec[b].0;
+            for slot in buck.iter_mut() {
+                let e = *slot;
+                if e == 0 {
+                    *slot = kh | (r as u64 + 1);
+                    break 'ins;
+                }
+                if (e & PACK_KEY_MASK) == kh {
+                    break 'ins;
+                }
+            }
+            b += 1;
         };
 
         // Pass 1: populate L1 `can_lr` and 2 MiB `dense` (fast sequential/L2 pass).
@@ -283,18 +291,25 @@ impl MergeMap {
             for (i, &(t1, t2, _)) in merges.iter().enumerate() {
                 let r = i as u32;
                 unsafe {
-                    *can_lr.get_unchecked_mut((t1 as usize) >> 2) |= 1u8 << (((t1 as usize) & 3) * 2);
-                    *can_lr.get_unchecked_mut((t2 as usize) >> 2) |= 2u8 << (((t2 as usize) & 3) * 2);
+                    *can_lr.get_unchecked_mut((t1 as usize) >> 2) |=
+                        1u8 << (((t1 as usize) & 3) * 2);
+                    *can_lr.get_unchecked_mut((t2 as usize) >> 2) |=
+                        2u8 << (((t2 as usize) & 3) * 2);
                 }
                 let (d1, d2) = if use_dense_remap {
                     unsafe {
-                        (*did_slice.get_unchecked(t1 as usize) as u32, *did_slice.get_unchecked(t2 as usize) as u32)
+                        (
+                            *did_slice.get_unchecked(t1 as usize) as u32,
+                            *did_slice.get_unchecked(t2 as usize) as u32,
+                        )
                     }
                 } else {
                     (t1, t2)
                 };
                 if (d1 | d2) < DENSE_N {
-                    let d = unsafe { dense.get_unchecked_mut(((d1 as usize) << DENSE_BITS) | (d2 as usize)) };
+                    let d = unsafe {
+                        dense.get_unchecked_mut(((d1 as usize) << DENSE_BITS) | (d2 as usize))
+                    };
                     if *d == DENSE_NONE {
                         if r < DENSE_OVERFLOW as u32 {
                             *d = r as u16;
@@ -324,7 +339,11 @@ impl MergeMap {
                 let nt = rayon::current_num_threads().clamp(2, 32);
                 let chunk_sz = merges.len().div_ceil(nt);
                 let est_hot = ((hot_nb * 6) / (nt * P)).max(16);
-                let est_cold = if cold_nb != 0 { ((cold_nb * 6) / (nt * P)).max(16) } else { 0 };
+                let est_cold = if cold_nb != 0 {
+                    ((cold_nb * 6) / (nt * P)).max(16)
+                } else {
+                    0
+                };
 
                 // Stage 1: hash & partition all table entries in parallel preserving rank order.
                 let mut ov_hot: PartBuckets = std::array::from_fn(|_| Vec::new());
@@ -388,9 +407,20 @@ impl MergeMap {
                     .collect();
 
                 let c_off = if cold_nb != 0 { hot_nb + SLACK } else { 0 };
-                let total_b = if cold_nb != 0 { c_off + cold_nb + SLACK } else { hot_nb + SLACK };
+                let total_b = if cold_nb != 0 {
+                    c_off + cold_nb + SLACK
+                } else {
+                    hot_nb + SLACK
+                };
                 let mut bv = crate::chunk_table::HugeVec::<MergeBucket>::zeroed(total_b);
-                let mut bl = vec![0u64; if cold_nb != 0 { c_off + cold_nb } else { hot_nb }];
+                let mut bl = vec![
+                    0u64;
+                    if cold_nb != 0 {
+                        c_off + cold_nb
+                    } else {
+                        hot_nb
+                    }
+                ];
 
                 let scatter_region = |reg_b: &mut [MergeBucket],
                                       reg_bl: &mut [u64],
@@ -414,8 +444,12 @@ impl MergeMap {
                                         let ph = unsafe { items.get_unchecked(j + 16).1 };
                                         let plb = ((ph >> bshift) as usize) - base_b;
                                         unsafe {
-                                            crate::chunk_table::prefetch(pbloom.as_ptr().add(plb) as *const u8);
-                                            crate::chunk_table::prefetch(pbuck.as_ptr().add(plb) as *const u8);
+                                            crate::chunk_table::prefetch(
+                                                pbloom.as_ptr().add(plb) as *const u8
+                                            );
+                                            crate::chunk_table::prefetch(
+                                                pbuck.as_ptr().add(plb) as *const u8
+                                            );
                                         }
                                     }
                                     let (kh, h, r) = unsafe { *items.get_unchecked(j) };
@@ -502,86 +536,98 @@ impl MergeMap {
             }
 
             if !par_built {
-                let build_part = |want_hot: bool, nb: usize, bshift: u32| -> (Vec<MergeBucket>, Vec<u64>) {
-                    let mut vec = vec![MergeBucket([0u64; 8]); nb + 1];
-                    let mut bl = vec![0u64; nb];
-                    const RING: usize = 32;
-                    let mut ring = [(0usize, 0u64, 0u64, 0u32); RING];
-                    let mut rlen = 0usize;
-                    let flush_one = |vec: &mut Vec<MergeBucket>, bl: &mut Vec<u64>, (b, kh, h, r): (usize, u64, u64, u32)| {
-                        bl[b] |= Self::bloom_mask(h);
-                        insert_no_wrap(vec, b, kh, r);
-                    };
-                    let mut push_item = |vec: &mut Vec<MergeBucket>, bl: &mut Vec<u64>, t1: u32, t2: u32, r: u32| {
-                        let kh = Self::pack_key(t1, t2);
-                        let h = Self::hash_packed(kh);
-                        let b = (h >> bshift) as usize;
-                        unsafe {
-                            crate::chunk_table::prefetch(bl.as_ptr().add(b) as *const u8);
-                            crate::chunk_table::prefetch(vec.as_ptr().add(b) as *const u8);
-                        }
-                        let slot = rlen & (RING - 1);
-                        if rlen >= RING {
-                            flush_one(vec, bl, ring[slot]);
-                        }
-                        ring[slot] = (b, kh, h, r);
-                        rlen += 1;
-                    };
-                    if want_hot {
-                        for &(t1, t2, r) in &dense_ov {
-                            if (t1 | t2) < hot_t {
-                                push_item(&mut vec, &mut bl, t1, t2, r);
+                let build_part =
+                    |want_hot: bool, nb: usize, bshift: u32| -> (Vec<MergeBucket>, Vec<u64>) {
+                        let mut vec = vec![MergeBucket([0u64; 8]); nb + 1];
+                        let mut bl = vec![0u64; nb];
+                        const RING: usize = 32;
+                        let mut ring = [(0usize, 0u64, 0u64, 0u32); RING];
+                        let mut rlen = 0usize;
+                        let flush_one =
+                            |vec: &mut Vec<MergeBucket>,
+                             bl: &mut Vec<u64>,
+                             (b, kh, h, r): (usize, u64, u64, u32)| {
+                                bl[b] |= Self::bloom_mask(h);
+                                insert_no_wrap(vec, b, kh, r);
+                            };
+                        let mut push_item = |vec: &mut Vec<MergeBucket>,
+                                             bl: &mut Vec<u64>,
+                                             t1: u32,
+                                             t2: u32,
+                                             r: u32| {
+                            let kh = Self::pack_key(t1, t2);
+                            let h = Self::hash_packed(kh);
+                            let b = (h >> bshift) as usize;
+                            unsafe {
+                                crate::chunk_table::prefetch(bl.as_ptr().add(b) as *const u8);
+                                crate::chunk_table::prefetch(vec.as_ptr().add(b) as *const u8);
                             }
-                        }
-                        if use_dense_remap {
-                            for (i, &(t1, t2, _)) in merges.iter().enumerate() {
+                            let slot = rlen & (RING - 1);
+                            if rlen >= RING {
+                                flush_one(vec, bl, ring[slot]);
+                            }
+                            ring[slot] = (b, kh, h, r);
+                            rlen += 1;
+                        };
+                        if want_hot {
+                            for &(t1, t2, r) in &dense_ov {
                                 if (t1 | t2) < hot_t {
-                                    let d1 = unsafe { *did_slice.get_unchecked(t1 as usize) } as u32;
-                                    let d2 = unsafe { *did_slice.get_unchecked(t2 as usize) } as u32;
-                                    if (d1 | d2) >= DENSE_N {
+                                    push_item(&mut vec, &mut bl, t1, t2, r);
+                                }
+                            }
+                            if use_dense_remap {
+                                for (i, &(t1, t2, _)) in merges.iter().enumerate() {
+                                    if (t1 | t2) < hot_t {
+                                        let d1 =
+                                            unsafe { *did_slice.get_unchecked(t1 as usize) } as u32;
+                                        let d2 =
+                                            unsafe { *did_slice.get_unchecked(t2 as usize) } as u32;
+                                        if (d1 | d2) >= DENSE_N {
+                                            push_item(&mut vec, &mut bl, t1, t2, i as u32);
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (i, &(t1, t2, _)) in merges.iter().enumerate() {
+                                    let or = t1 | t2;
+                                    if or >= DENSE_N && or < hot_t {
                                         push_item(&mut vec, &mut bl, t1, t2, i as u32);
                                     }
                                 }
                             }
                         } else {
-                            for (i, &(t1, t2, _)) in merges.iter().enumerate() {
-                                let or = t1 | t2;
-                                if or >= DENSE_N && or < hot_t {
-                                    push_item(&mut vec, &mut bl, t1, t2, i as u32);
-                                }
-                            }
-                        }
-                    } else {
-                        for &(t1, t2, r) in &dense_ov {
-                            if (t1 | t2) >= hot_t {
-                                push_item(&mut vec, &mut bl, t1, t2, r);
-                            }
-                        }
-                        if use_dense_remap {
-                            for (i, &(t1, t2, _)) in merges.iter().enumerate() {
+                            for &(t1, t2, r) in &dense_ov {
                                 if (t1 | t2) >= hot_t {
-                                    let d1 = unsafe { *did_slice.get_unchecked(t1 as usize) } as u32;
-                                    let d2 = unsafe { *did_slice.get_unchecked(t2 as usize) } as u32;
-                                    if (d1 | d2) >= DENSE_N {
+                                    push_item(&mut vec, &mut bl, t1, t2, r);
+                                }
+                            }
+                            if use_dense_remap {
+                                for (i, &(t1, t2, _)) in merges.iter().enumerate() {
+                                    if (t1 | t2) >= hot_t {
+                                        let d1 =
+                                            unsafe { *did_slice.get_unchecked(t1 as usize) } as u32;
+                                        let d2 =
+                                            unsafe { *did_slice.get_unchecked(t2 as usize) } as u32;
+                                        if (d1 | d2) >= DENSE_N {
+                                            push_item(&mut vec, &mut bl, t1, t2, i as u32);
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (i, &(t1, t2, _)) in merges.iter().enumerate() {
+                                    let or = t1 | t2;
+                                    if or >= DENSE_N && or >= hot_t {
                                         push_item(&mut vec, &mut bl, t1, t2, i as u32);
                                     }
                                 }
                             }
-                        } else {
-                            for (i, &(t1, t2, _)) in merges.iter().enumerate() {
-                                let or = t1 | t2;
-                                if or >= DENSE_N && or >= hot_t {
-                                    push_item(&mut vec, &mut bl, t1, t2, i as u32);
-                                }
-                            }
                         }
-                    }
-                    let start = rlen.saturating_sub(RING);
-                    for k in start..rlen {
-                        flush_one(&mut vec, &mut bl, ring[k & (RING - 1)]);
-                    }
-                    (vec, bl)
-                };
+                        let start = rlen.saturating_sub(RING);
+                        for k in start..rlen {
+                            flush_one(&mut vec, &mut bl, ring[k & (RING - 1)]);
+                        }
+                        (vec, bl)
+                    };
 
                 let (hot_vec, hot_bloom, cold_vec, cold_bloom) = if cold_nb != 0 {
                     if allow_par {
@@ -600,7 +646,9 @@ impl MergeMap {
                     (hv, hb, Vec::new(), Vec::new())
                 };
                 cold_off = if cold_nb != 0 { hot_vec.len() } else { 0 };
-                let mut bv = crate::chunk_table::HugeVec::<MergeBucket>::zeroed(hot_vec.len() + cold_vec.len());
+                let mut bv = crate::chunk_table::HugeVec::<MergeBucket>::zeroed(
+                    hot_vec.len() + cold_vec.len(),
+                );
                 bv[..hot_vec.len()].copy_from_slice(&hot_vec);
                 if !cold_vec.is_empty() {
                     bv[cold_off..].copy_from_slice(&cold_vec);
@@ -716,7 +764,9 @@ impl MergeMap {
     ) -> bool {
         if self.buckets.is_empty()
             || self.use_dense_remap
-            || singleton.iter().any(|&t| t < 0 || (t as usize) >= self.vocab_n)
+            || singleton
+                .iter()
+                .any(|&t| t < 0 || (t as usize) >= self.vocab_n)
         {
             return false;
         }
@@ -803,7 +853,9 @@ impl MergeMap {
                             let lb2 = (m2 >> 40) & 0xFF;
                             if (new_mtg & FLAG_BOUNDS) == 0 {
                                 new_mtg |= (fb1 << 32) | (lb2 << 40) | FLAG_BOUNDS;
-                            } else if ((new_mtg >> 32) & 0xFF) != fb1 || ((new_mtg >> 40) & 0xFF) != lb2 {
+                            } else if ((new_mtg >> 32) & 0xFF) != fb1
+                                || ((new_mtg >> 40) & 0xFF) != lb2
+                            {
                                 ok = false;
                                 break;
                             }
@@ -846,7 +898,11 @@ impl MergeMap {
                 } else {
                     for i in 0..(1 << 16) {
                         let r = rank_tbl[i];
-                        let v = if r < DENSE_OVERFLOW { r } else { DENSE_OVERFLOW };
+                        let v = if r < DENSE_OVERFLOW {
+                            r
+                        } else {
+                            DENSE_OVERFLOW
+                        };
                         sl_tbl[i] = v;
                         sr_tbl[i] = v;
                     }
@@ -900,7 +956,11 @@ impl MergeMap {
     #[inline(always)]
     fn key(t1: u32, t2: u32) -> u64 {
         let k = ((t1 as u64) << 32) | (t2 as u64);
-        if k == 0 { u64::MAX } else { k }
+        if k == 0 {
+            u64::MAX
+        } else {
+            k
+        }
     }
 
     /// Full 64-bit hash for an unpacked pair key (fallback >2M vocab).
@@ -938,7 +998,10 @@ impl MergeMap {
     #[inline(always)]
     fn dense_slot(&self, t: u32) -> u32 {
         if self.use_dense_remap {
-            self.dense_id.get(t as usize).copied().unwrap_or(DENSE_N as u16) as u32
+            self.dense_id
+                .get(t as usize)
+                .copied()
+                .unwrap_or(DENSE_N as u16) as u32
         } else {
             t
         }
@@ -951,7 +1014,9 @@ impl MergeMap {
     /// SAFETY: caller guarantees `d1 < DENSE_N && d2 < DENSE_N`.
     #[inline(always)]
     unsafe fn lookup_dense_at(&self, d1: u32, d2: u32, t1: u32, t2: u32) -> u32 {
-        let d = *self.dense.get_unchecked(((d1 as usize) << DENSE_BITS) | (d2 as usize));
+        let d = *self
+            .dense
+            .get_unchecked(((d1 as usize) << DENSE_BITS) | (d2 as usize));
         self.decode_dense(d, t1, t2)
     }
 
@@ -961,7 +1026,9 @@ impl MergeMap {
     /// SAFETY: caller guarantees `!self.use_dense_remap && t1 < DENSE_N && t2 < DENSE_N`.
     #[inline(always)]
     unsafe fn lookup_dense(&self, t1: u32, t2: u32) -> u32 {
-        let d = *self.dense.get_unchecked(((t1 as usize) << DENSE_BITS) | (t2 as usize));
+        let d = *self
+            .dense
+            .get_unchecked(((t1 as usize) << DENSE_BITS) | (t2 as usize));
         self.decode_dense(d, t1, t2)
     }
 
@@ -1036,7 +1103,11 @@ impl MergeMap {
     unsafe fn target_did_lr_unchecked(&self, rank: u32) -> (u32, u32, u8) {
         if self.use_dense_remap {
             let raw = *self.targets.get_unchecked(rank as usize);
-            (raw & TARGET_REMAP_ID_MASK, (raw >> 19) & 0x7FF, (raw >> 30) as u8)
+            (
+                raw & TARGET_REMAP_ID_MASK,
+                (raw >> 19) & 0x7FF,
+                (raw >> 30) as u8,
+            )
         } else if self.linear_off != u32::MAX {
             let m = rank.wrapping_add(self.linear_off);
             (m, m.min(DENSE_N), self.lr_bits_unchecked(m))
@@ -1449,11 +1520,15 @@ impl MergeMap {
         #[cfg(target_arch = "x86_64")]
         {
             match bpe_x86_tier() {
-                3 => unsafe { self.verify_self_enc_avx512(byte_arena, byte_span, prod, start, out) },
+                3 => unsafe {
+                    self.verify_self_enc_avx512(byte_arena, byte_span, prod, start, out)
+                },
                 2 => unsafe { self.verify_self_enc_avx2(byte_arena, byte_span, prod, start, out) },
-                _ => self.verify_self_enc_inner(byte_arena, byte_span, prod, start, out, |kh, b| {
-                    self.probe_bucket_scalar(kh, b)
-                }),
+                _ => {
+                    self.verify_self_enc_inner(byte_arena, byte_span, prod, start, out, |kh, b| {
+                        self.probe_bucket_scalar(kh, b)
+                    })
+                }
             }
         }
         #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -1473,7 +1548,7 @@ const NONE: u32 = u32::MAX;
 /// O(n^2). For short post-pretokenization chunks, `merge` is faster.)
 pub struct StreamTables {
     merges: Vec<(u32, u32, u32)>,
-    initial_dest: Vec<u32>,     // token -> first (highest-priority) merge with this token1, or NONE
+    initial_dest: Vec<u32>, // token -> first (highest-priority) merge with this token1, or NONE
     next_token1_dest: Vec<u32>, // merge i -> next merge (index > i) with the same token1
     next_target_dest: Vec<u32>, // merge i -> first merge (index > i) with token1 == target_of_i
 }
@@ -1498,8 +1573,11 @@ impl StreamTables {
         let mut next_token1_dest = vec![NONE; nm];
         for list in &by_token1 {
             for w in 0..list.len() {
-                next_token1_dest[list[w] as usize] =
-                    if w + 1 < list.len() { list[w + 1] } else { NONE };
+                next_token1_dest[list[w] as usize] = if w + 1 < list.len() {
+                    list[w + 1]
+                } else {
+                    NONE
+                };
             }
         }
         let mut next_target_dest = vec![NONE; nm];
@@ -1533,8 +1611,14 @@ impl StreamTables {
     /// Process one (token, destination) into `state`, emitting completed tokens
     /// to `out`. Iterative (an explicit `todo` stack) so deep merge chains can't
     /// blow the call stack on long inputs.
-    fn push_token(&self, token: u32, dest: u32, state: &mut Vec<u32>,
-                  todo: &mut Vec<(u32, u32)>, out: &mut Vec<u32>) {
+    fn push_token(
+        &self,
+        token: u32,
+        dest: u32,
+        state: &mut Vec<u32>,
+        todo: &mut Vec<(u32, u32)>,
+        out: &mut Vec<u32>,
+    ) {
         todo.clear();
         todo.push((token, dest));
         while let Some((tok, d)) = todo.pop() {
@@ -1573,8 +1657,13 @@ impl StreamTables {
     }
 
     /// Streaming BPE of one chunk: O(chunk length). Appends merged tokens to `out`.
-    pub fn merge_into(&self, tokens: &[u32], out: &mut Vec<u32>,
-                      state: &mut Vec<u32>, todo: &mut Vec<(u32, u32)>) {
+    pub fn merge_into(
+        &self,
+        tokens: &[u32],
+        out: &mut Vec<u32>,
+        state: &mut Vec<u32>,
+        todo: &mut Vec<(u32, u32)>,
+    ) {
         state.clear();
         for &tok in tokens {
             let dest = self.dest_for(tok);
@@ -1674,7 +1763,11 @@ macro_rules! merge_small_ll_body {
                 let kh = MergeMap::pack_key(t0, t1);
                 let h = MergeMap::hash_packed(kh);
                 let b = $map.bucket_of(t0, t1, h);
-                if $map.bloom_may_contain_b(h, b) { $map.$probe(kh, b) } else { u32::MAX }
+                if $map.bloom_may_contain_b(h, b) {
+                    $map.$probe(kh, b)
+                } else {
+                    u32::MAX
+                }
             } else {
                 u32::MAX
             };
@@ -1703,7 +1796,11 @@ macro_rules! merge_small_ll_body {
                     let kh = MergeMap::pack_key(t0, t1);
                     let h = MergeMap::hash_packed(kh);
                     let b = $map.bucket_of(t0, t1, h);
-                    if $map.bloom_may_contain_b(h, b) { $map.$probe(kh, b) } else { u32::MAX }
+                    if $map.bloom_may_contain_b(h, b) {
+                        $map.$probe(kh, b)
+                    } else {
+                        u32::MAX
+                    }
                 } else {
                     u32::MAX
                 };
@@ -1713,7 +1810,11 @@ macro_rules! merge_small_ll_body {
                     let kh = MergeMap::pack_key(t1, t2);
                     let h = MergeMap::hash_packed(kh);
                     let b = $map.bucket_of(t1, t2, h);
-                    if $map.bloom_may_contain_b(h, b) { $map.$probe(kh, b) } else { u32::MAX }
+                    if $map.bloom_may_contain_b(h, b) {
+                        $map.$probe(kh, b)
+                    } else {
+                        u32::MAX
+                    }
                 } else {
                     u32::MAX
                 };
@@ -1867,13 +1968,18 @@ macro_rules! merge_small_ll_body {
                         let dp = $map.dense.as_ptr();
                         let vl = *dp.add(((dl_did as usize) << DENSE_BITS) | (mdid as usize));
                         let vr = *dp.add(((mdid as usize) << DENSE_BITS) | (dr_did as usize));
-                        ($map.decode_dense(vl, tl, merged), $map.decode_dense(vr, merged, tr))
+                        (
+                            $map.decode_dense(vl, tl, merged),
+                            $map.decode_dense(vr, merged, tr),
+                        )
                     } else if (dl_did | mdid) < DENSE_N {
                         let kh_r = MergeMap::pack_key(merged, tr);
                         let hr = MergeMap::hash_packed(kh_r);
                         let b_r = $map.bucket_of(merged, tr, hr);
                         let wr = *$map.bloom.get_unchecked(b_r);
-                        let vl = *$map.dense.get_unchecked(((dl_did as usize) << DENSE_BITS) | (mdid as usize));
+                        let vl = *$map
+                            .dense
+                            .get_unchecked(((dl_did as usize) << DENSE_BITS) | (mdid as usize));
                         let rl = $map.decode_dense(vl, tl, merged);
                         let rr_v = if MergeMap::bloom_hit(wr, hr) {
                             $map.$probe(kh_r, b_r)
@@ -1886,7 +1992,9 @@ macro_rules! merge_small_ll_body {
                         let hl = MergeMap::hash_packed(kh_l);
                         let b_l = $map.bucket_of(tl, merged, hl);
                         let wl = *$map.bloom.get_unchecked(b_l);
-                        let vr = *$map.dense.get_unchecked(((mdid as usize) << DENSE_BITS) | (dr_did as usize));
+                        let vr = *$map
+                            .dense
+                            .get_unchecked(((mdid as usize) << DENSE_BITS) | (dr_did as usize));
                         let rr_v = $map.decode_dense(vr, merged, tr);
                         let rl = if MergeMap::bloom_hit(wl, hl) {
                             $map.$probe(kh_l, b_l)
@@ -1911,8 +2019,16 @@ macro_rules! merge_small_ll_body {
                             ($map.$probe(kh_l, b_l), $map.$probe(kh_r, b_r))
                         } else {
                             (
-                                if ok_l { $map.$probe(kh_l, b_l) } else { u32::MAX },
-                                if ok_r { $map.$probe(kh_r, b_r) } else { u32::MAX },
+                                if ok_l {
+                                    $map.$probe(kh_l, b_l)
+                                } else {
+                                    u32::MAX
+                                },
+                                if ok_r {
+                                    $map.$probe(kh_r, b_r)
+                                } else {
+                                    u32::MAX
+                                },
                             )
                         }
                     }
@@ -2258,13 +2374,21 @@ macro_rules! merge_bytes_ll_body {
                             let kh = MergeMap::pack_key(a, b);
                             let h = MergeMap::hash_packed(kh);
                             let bk = $map.bucket_of(a, b, h);
-                            if $map.bloom_may_contain_b(h, bk) { $map.$probe(kh, bk) } else { u32::MAX }
+                            if $map.bloom_may_contain_b(h, bk) {
+                                $map.$probe(kh, bk)
+                            } else {
+                                u32::MAX
+                            }
                         }
                     } else {
                         u32::MAX
                     };
                     if r2 != u32::MAX {
-                        $out.push(if fast_target { r2.wrapping_add(lin_off) } else { $map.target(r2) });
+                        $out.push(if fast_target {
+                            r2.wrapping_add(lin_off)
+                        } else {
+                            $map.target(r2)
+                        });
                     } else {
                         $out.reserve(2);
                         let base = $out.len();
@@ -2293,7 +2417,11 @@ macro_rules! merge_bytes_ll_body {
                                 let kh = MergeMap::pack_key(t0, t1);
                                 let h = MergeMap::hash_packed(kh);
                                 let bk = $map.bucket_of(t0, t1, h);
-                                if $map.bloom_may_contain_b(h, bk) { $map.$probe(kh, bk) } else { u32::MAX }
+                                if $map.bloom_may_contain_b(h, bk) {
+                                    $map.$probe(kh, bk)
+                                } else {
+                                    u32::MAX
+                                }
                             }
                         } else {
                             u32::MAX
@@ -2305,7 +2433,11 @@ macro_rules! merge_bytes_ll_body {
                                 let kh = MergeMap::pack_key(t1, t2);
                                 let h = MergeMap::hash_packed(kh);
                                 let bk = $map.bucket_of(t1, t2, h);
-                                if $map.bloom_may_contain_b(h, bk) { $map.$probe(kh, bk) } else { u32::MAX }
+                                if $map.bloom_may_contain_b(h, bk) {
+                                    $map.$probe(kh, bk)
+                                } else {
+                                    u32::MAX
+                                }
                             }
                         } else {
                             u32::MAX
@@ -2323,13 +2455,31 @@ macro_rules! merge_bytes_ll_body {
                         return;
                     }
                     let (a, b) = if r0 <= r1 {
-                        (if fast_target { r0.wrapping_add(lin_off) } else { $map.target(r0) }, t2)
+                        (
+                            if fast_target {
+                                r0.wrapping_add(lin_off)
+                            } else {
+                                $map.target(r0)
+                            },
+                            t2,
+                        )
                     } else {
-                        (t0, if fast_target { r1.wrapping_add(lin_off) } else { $map.target(r1) })
+                        (
+                            t0,
+                            if fast_target {
+                                r1.wrapping_add(lin_off)
+                            } else {
+                                $map.target(r1)
+                            },
+                        )
                     };
                     let r2 = $map.lookup_rank(a, b);
                     if r2 != u32::MAX {
-                        $out.push(if fast_target { r2.wrapping_add(lin_off) } else { $map.target(r2) });
+                        $out.push(if fast_target {
+                            r2.wrapping_add(lin_off)
+                        } else {
+                            $map.target(r2)
+                        });
                     } else {
                         $out.reserve(2);
                         let base = $out.len();
@@ -2394,7 +2544,10 @@ macro_rules! merge_bytes_ll_body {
                     } else if d == DENSE_NONE {
                         u32::MAX
                     } else {
-                        $map.probe_dense_overflow(t0, *$singleton.get_unchecked(*cp.add(i + 1) as usize))
+                        $map.probe_dense_overflow(
+                            t0,
+                            *$singleton.get_unchecked(*cp.add(i + 1) as usize),
+                        )
                     };
                     if r != u32::MAX {
                         let p = (r << 6) | (i as u32);
@@ -2516,14 +2669,19 @@ macro_rules! merge_bytes_ll_body {
                         let dp = $map.dense.as_ptr();
                         let dl = *dp.add(((tl as usize) << DENSE_BITS) | (merged as usize));
                         let dr = *dp.add(((merged as usize) << DENSE_BITS) | (tr as usize));
-                        ($map.decode_dense(dl, tl, merged), $map.decode_dense(dr, merged, tr))
+                        (
+                            $map.decode_dense(dl, tl, merged),
+                            $map.decode_dense(dr, merged, tr),
+                        )
                     } else if (tl | merged) < DENSE_N {
                         let kh_r = MergeMap::pack_key(merged, tr);
                         let hr = MergeMap::hash_packed(kh_r);
                         let b_r = $map.bucket_of(merged, tr, hr);
                         // Issue `bloom[b_r]` load concurrently with `dense[tl, merged]` load!
                         let wr = *$map.bloom.get_unchecked(b_r);
-                        let dl = *$map.dense.get_unchecked(((tl as usize) << DENSE_BITS) | (merged as usize));
+                        let dl = *$map
+                            .dense
+                            .get_unchecked(((tl as usize) << DENSE_BITS) | (merged as usize));
                         let rl = $map.decode_dense(dl, tl, merged);
                         let rr_v = if MergeMap::bloom_hit(wr, hr) {
                             $map.$probe(kh_r, b_r)
@@ -2537,7 +2695,9 @@ macro_rules! merge_bytes_ll_body {
                         let b_l = $map.bucket_of(tl, merged, hl);
                         // Issue `bloom[b_l]` load concurrently with `dense[merged, tr]` load!
                         let wl = *$map.bloom.get_unchecked(b_l);
-                        let dr = *$map.dense.get_unchecked(((merged as usize) << DENSE_BITS) | (tr as usize));
+                        let dr = *$map
+                            .dense
+                            .get_unchecked(((merged as usize) << DENSE_BITS) | (tr as usize));
                         let rr_v = $map.decode_dense(dr, merged, tr);
                         let rl = if MergeMap::bloom_hit(wl, hl) {
                             $map.$probe(kh_l, b_l)
@@ -2562,8 +2722,16 @@ macro_rules! merge_bytes_ll_body {
                             ($map.$probe(kh_l, b_l), $map.$probe(kh_r, b_r))
                         } else {
                             (
-                                if ok_l { $map.$probe(kh_l, b_l) } else { u32::MAX },
-                                if ok_r { $map.$probe(kh_r, b_r) } else { u32::MAX },
+                                if ok_l {
+                                    $map.$probe(kh_l, b_l)
+                                } else {
+                                    u32::MAX
+                                },
+                                if ok_r {
+                                    $map.$probe(kh_r, b_r)
+                                } else {
+                                    u32::MAX
+                                },
                             )
                         }
                     }
@@ -2665,31 +2833,56 @@ macro_rules! merge_bytes_ll_body {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,bmi1,bmi2")]
-unsafe fn merge_bytes_ll_avx512(chunk: &[u8], singleton: &[u32; 256], map: &MergeMap, out: &mut Vec<u32>) {
+unsafe fn merge_bytes_ll_avx512(
+    chunk: &[u8],
+    singleton: &[u32; 256],
+    map: &MergeMap,
+    out: &mut Vec<u32>,
+) {
     merge_bytes_ll_body!(chunk, singleton, map, out, probe_bucket_avx512)
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2")]
-unsafe fn merge_bytes_ll_avx2(chunk: &[u8], singleton: &[u32; 256], map: &MergeMap, out: &mut Vec<u32>) {
+unsafe fn merge_bytes_ll_avx2(
+    chunk: &[u8],
+    singleton: &[u32; 256],
+    map: &MergeMap,
+    out: &mut Vec<u32>,
+) {
     merge_bytes_ll_body!(chunk, singleton, map, out, probe_bucket_avx2)
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi1")]
-unsafe fn merge_bytes_ll_bmi1(chunk: &[u8], singleton: &[u32; 256], map: &MergeMap, out: &mut Vec<u32>) {
+unsafe fn merge_bytes_ll_bmi1(
+    chunk: &[u8],
+    singleton: &[u32; 256],
+    map: &MergeMap,
+    out: &mut Vec<u32>,
+) {
     merge_bytes_ll_body!(chunk, singleton, map, out, probe_bucket_scalar)
 }
 
 #[cfg(target_arch = "aarch64")]
 #[inline]
-unsafe fn merge_bytes_ll_default(chunk: &[u8], singleton: &[u32; 256], map: &MergeMap, out: &mut Vec<u32>) {
+unsafe fn merge_bytes_ll_default(
+    chunk: &[u8],
+    singleton: &[u32; 256],
+    map: &MergeMap,
+    out: &mut Vec<u32>,
+) {
     merge_bytes_ll_body!(chunk, singleton, map, out, probe_bucket_neon)
 }
 
 #[cfg(not(target_arch = "aarch64"))]
 #[inline]
-unsafe fn merge_bytes_ll_default(chunk: &[u8], singleton: &[u32; 256], map: &MergeMap, out: &mut Vec<u32>) {
+unsafe fn merge_bytes_ll_default(
+    chunk: &[u8],
+    singleton: &[u32; 256],
+    map: &MergeMap,
+    out: &mut Vec<u32>,
+) {
     merge_bytes_ll_body!(chunk, singleton, map, out, probe_bucket_scalar)
 }
 
@@ -2717,7 +2910,6 @@ pub fn merge_bytes_into(chunk: &[u8], singleton: &[u32; 256], map: &MergeMap, ou
     }
     unsafe { merge_bytes_ll_default(chunk, singleton, map, out) };
 }
-
 
 #[must_use]
 pub fn merge(
@@ -2865,7 +3057,8 @@ pub fn merge_canonical(tokens: &mut Vec<u32>, map: &MergeMap, s: &mut CanonScrat
         }
     } else {
         for i in 0..n - 1 {
-            let r = unsafe { map.lookup_rank(*tokens.get_unchecked(i), *tokens.get_unchecked(i + 1)) };
+            let r =
+                unsafe { map.lookup_rank(*tokens.get_unchecked(i), *tokens.get_unchecked(i + 1)) };
             s.rnk.push(r);
             if r != u32::MAX {
                 s.heap.push(Reverse(((r as u64) << 32) | (i as u64)));
@@ -3052,9 +3245,17 @@ mod tests {
                     (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 let ok = merge(&mut a, &map, &mut r1, &mut nt, &mut sr, &mut r2);
                 if ok {
-                    assert_eq!(a, want, "batch claimed canonical but differs\nseq={:?}", seq);
+                    assert_eq!(
+                        a, want,
+                        "batch claimed canonical but differs\nseq={:?}",
+                        seq
+                    );
                 } else {
-                    assert!(!mono, "monotonic table must never bail\nmerges={:?}", merges);
+                    assert!(
+                        !mono,
+                        "monotonic table must never bail\nmerges={:?}",
+                        merges
+                    );
                 }
 
                 // canonical merger: always exact
@@ -3068,7 +3269,11 @@ mod tests {
                     let mut b = Vec::new();
                     let (mut state, mut todo) = (Vec::new(), Vec::new());
                     st.merge_into(&seq, &mut b, &mut state, &mut todo);
-                    assert_eq!(b, want, "streaming != canonical on monotonic table\nseq={:?}", seq);
+                    assert_eq!(
+                        b, want,
+                        "streaming != canonical on monotonic table\nseq={:?}",
+                        seq
+                    );
                 }
             }
         }
@@ -3088,10 +3293,15 @@ mod tests {
             let mut bi = usize::MAX;
             for i in 0..v.len().saturating_sub(1) {
                 if let Some(&(r, _)) = rank.get(&(v[i], v[i + 1])) {
-                    if r < best { best = r; bi = i; }
+                    if r < best {
+                        best = r;
+                        bi = i;
+                    }
                 }
             }
-            if bi == usize::MAX { break; }
+            if bi == usize::MAX {
+                break;
+            }
             let t = rank[&(v[bi], v[bi + 1])].1;
             v[bi] = t;
             v.remove(bi + 1);
@@ -3124,10 +3334,12 @@ mod tests {
         }
         // sort: larger total length first (lower rank), then larger la first
         tmp.sort_by_key(|&((a, _), t)| ((MAX - (t + 1)) as u64) << 20 | (MAX - 1 - a) as u64);
-        let merges: Vec<(u32, u32, u32)> =
-            tmp.iter().map(|&((a, b), t)| (a, b, t)).collect();
+        let merges: Vec<(u32, u32, u32)> = tmp.iter().map(|&((a, b), t)| (a, b, t)).collect();
         let map = MergeMap::new(&merges);
-        assert!(!is_monotonic(&merges, vocab_size), "table should be rank-inverted");
+        assert!(
+            !is_monotonic(&merges, vocab_size),
+            "table should be rank-inverted"
+        );
 
         let mut any_bail = false;
         for n in [2usize, 5, 33, 50, 62, 100, 200] {
@@ -3136,8 +3348,7 @@ mod tests {
 
             // batch merge must NOT silently return a non-canonical answer
             let mut a = seq.clone();
-            let (mut r1, mut nt, mut sr, mut r2) =
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let (mut r1, mut nt, mut sr, mut r2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             let ok = merge(&mut a, &map, &mut r1, &mut nt, &mut sr, &mut r2);
             if ok {
                 assert_eq!(a, want, "batch claimed canonical but differs (n={n})");
@@ -3149,9 +3360,15 @@ mod tests {
             let mut c = seq.clone();
             let mut cs = CanonScratch::default();
             merge_canonical(&mut c, &map, &mut cs);
-            assert_eq!(c, want, "merge_canonical wrong on rank-inverted run (n={n})");
+            assert_eq!(
+                c, want,
+                "merge_canonical wrong on rank-inverted run (n={n})"
+            );
         }
-        assert!(any_bail, "batch merge should bail on the rank-inverted runs");
+        assert!(
+            any_bail,
+            "batch merge should bail on the rank-inverted runs"
+        );
     }
 
     /// (0,0) must not alias (0,1) in the merge map.
@@ -3174,7 +3391,11 @@ mod tests {
             let mut sing_i32 = [0i32; 256];
             let mut sing_u32 = [0u32; 256];
             for b in 0..256 {
-                let id = if trial % 2 == 0 { b as u32 } else { (b ^ 0x5A) as u32 };
+                let id = if trial % 2 == 0 {
+                    b as u32
+                } else {
+                    (b ^ 0x5A) as u32
+                };
                 sing_i32[b] = id as i32;
                 sing_u32[b] = id;
             }
@@ -3203,7 +3424,10 @@ mod tests {
             let mut map = MergeMap::new(&merges);
             assert!(is_monotonic(&merges, vocab_size));
             assert!(map.init_byte_tables(&sing_i32, &merges, true));
-            assert!(map.has_byte_shield, "2D shield should activate on distinct monotonic 256B vocab");
+            assert!(
+                map.has_byte_shield,
+                "2D shield should activate on distinct monotonic 256B vocab"
+            );
 
             for len in [1usize, 2, 3, 4, 5, 6, 7, 8, 12, 16, 23, 32, 64] {
                 for _ in 0..10 {
@@ -3212,7 +3436,10 @@ mod tests {
                     let want = canonical(&seq, &merges);
                     let mut got = Vec::new();
                     merge_bytes_into(&bytes, &sing_u32, &map, &mut got);
-                    assert_eq!(got, want, "2D shield mismatch trial={trial} len={len} bytes={bytes:?}");
+                    assert_eq!(
+                        got, want,
+                        "2D shield mismatch trial={trial} len={len} bytes={bytes:?}"
+                    );
                 }
             }
             // Repeated identical byte runs (tie-breaking stress test)
@@ -3223,7 +3450,10 @@ mod tests {
                     let want = canonical(&seq, &merges);
                     let mut got = Vec::new();
                     merge_bytes_into(&bytes, &sing_u32, &map, &mut got);
-                    assert_eq!(got, want, "2D shield repeat mismatch trial={trial} b={b} len={len}");
+                    assert_eq!(
+                        got, want,
+                        "2D shield repeat mismatch trial={trial} b={b} len={len}"
+                    );
                 }
             }
         }
@@ -3269,17 +3499,29 @@ mod tests {
             let ser = MergeMap::new_with_opts(&merges, false, remap);
             let par = MergeMap::new_with_opts(&merges, true, remap);
             for &(t1, t2, _) in merges.iter().step_by(3) {
-                assert_eq!(par.lookup_rank(t1, t2), ser.lookup_rank(t1, t2), "remap={remap} pair=({t1},{t2})");
+                assert_eq!(
+                    par.lookup_rank(t1, t2),
+                    ser.lookup_rank(t1, t2),
+                    "remap={remap} pair=({t1},{t2})"
+                );
             }
             for i in 66_000..66_200 {
                 let (t1, t2, _) = merges[i];
-                assert_eq!(par.lookup_rank(t1, t2), ser.lookup_rank(t1, t2), "dense_ov remap={remap}");
+                assert_eq!(
+                    par.lookup_rank(t1, t2),
+                    ser.lookup_rank(t1, t2),
+                    "dense_ov remap={remap}"
+                );
             }
             // Random negative lookups
             for _ in 0..5_000 {
                 let a = (lcg(&mut seed) as u32) % 95_000;
                 let b = (lcg(&mut seed) as u32) % 95_000;
-                assert_eq!(par.lookup_rank(a, b), ser.lookup_rank(a, b), "neg remap={remap}");
+                assert_eq!(
+                    par.lookup_rank(a, b),
+                    ser.lookup_rank(a, b),
+                    "neg remap={remap}"
+                );
             }
         }
     }

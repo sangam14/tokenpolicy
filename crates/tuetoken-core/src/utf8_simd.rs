@@ -24,7 +24,10 @@ pub(crate) fn utf8_len<T: Copy + Into<u32>>(units: &[T]) -> usize {
 /// encode, exactly as CPython's `str.encode` refuses). Runs of ASCII are
 /// copied a word at a time.
 /// SAFETY: `dst` must be valid for `utf8_len(units)` writes.
-pub(crate) unsafe fn units_to_utf8<T: Copy + Into<u32>>(units: &[T], dst: *mut u8) -> Result<usize, usize> {
+pub(crate) unsafe fn units_to_utf8<T: Copy + Into<u32>>(
+    units: &[T],
+    dst: *mut u8,
+) -> Result<usize, usize> {
     let w = std::mem::size_of::<T>();
     let n = units.len();
     let mut i = 0usize;
@@ -104,7 +107,11 @@ fn has_avx512f() -> bool {
     static T: AtomicU8 = AtomicU8::new(0);
     let mut v = T.load(Relaxed);
     if v == 0 {
-        v = if std::is_x86_feature_detected!("avx512f") { 2 } else { 1 };
+        v = if std::is_x86_feature_detected!("avx512f") {
+            2
+        } else {
+            1
+        };
         T.store(v, Relaxed);
     }
     v == 2
@@ -161,7 +168,12 @@ unsafe fn latin1_to_utf8_avx2(sp: *const u8, n: usize, o: &mut *mut u8, i: &mut 
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1")]
-unsafe fn ucs2_to_utf8_avx2(sp: *const u16, n: usize, o: &mut *mut u8, i: &mut usize) -> Result<(), usize> {
+unsafe fn ucs2_to_utf8_avx2(
+    sp: *const u16,
+    n: usize,
+    o: &mut *mut u8,
+    i: &mut usize,
+) -> Result<(), usize> {
     use std::arch::x86_64::*;
     let k_hi = _mm256_set1_epi16(0xFF80u16 as i16);
     let zero = _mm256_setzero_si256();
@@ -211,7 +223,12 @@ unsafe fn ucs2_to_utf8_avx2(sp: *const u16, n: usize, o: &mut *mut u8, i: &mut u
 /// 16 `u8` via one `VPMOVDB` (`_mm512_cvtepi32_epi8`) + one `VPTESTMD` mask.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
-unsafe fn ucs4_to_utf8_avx512f(sp: *const u32, n: usize, o: &mut *mut u8, i: &mut usize) -> Result<(), usize> {
+unsafe fn ucs4_to_utf8_avx512f(
+    sp: *const u32,
+    n: usize,
+    o: &mut *mut u8,
+    i: &mut usize,
+) -> Result<(), usize> {
     use std::arch::x86_64::*;
     let k_hi = _mm512_set1_epi32(!0x7F_u32 as i32);
     let mut op = *o;
@@ -239,7 +256,12 @@ unsafe fn ucs4_to_utf8_avx512f(sp: *const u32, n: usize, o: &mut *mut u8, i: &mu
 /// AVX2 store-and-skip UCS-4 (`u32`) -> UTF-8: packs 16 `u32` (64B) per step.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1")]
-unsafe fn ucs4_to_utf8_avx2(sp: *const u32, n: usize, o: &mut *mut u8, i: &mut usize) -> Result<(), usize> {
+unsafe fn ucs4_to_utf8_avx2(
+    sp: *const u32,
+    n: usize,
+    o: &mut *mut u8,
+    i: &mut usize,
+) -> Result<(), usize> {
     use std::arch::x86_64::*;
     let k_hi = _mm256_set1_epi32(!0x7F_u32 as i32);
     let zero = _mm256_setzero_si256();
@@ -585,9 +607,16 @@ mod tests {
             let mut bad = vec![b'a' as u32; 40];
             bad[pos] = 0xD800 + (pos as u32 % 0x800);
             let mut dst = Vec::new();
-            assert_eq!(ucs4_to_utf8_append(&bad, &mut dst), Err(pos), "surrogate at {pos}");
+            assert_eq!(
+                ucs4_to_utf8_append(&bad, &mut dst),
+                Err(pos),
+                "surrogate at {pos}"
+            );
             let mut exact_buf = vec![0u8; utf8_len(&bad)];
-            assert_eq!(unsafe { ucs4_to_utf8_ptr(&bad, exact_buf.as_mut_ptr()) }, Err(pos));
+            assert_eq!(
+                unsafe { ucs4_to_utf8_ptr(&bad, exact_buf.as_mut_ptr()) },
+                Err(pos)
+            );
         }
     }
 }

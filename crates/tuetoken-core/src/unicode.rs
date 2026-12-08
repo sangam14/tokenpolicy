@@ -3,8 +3,8 @@
 
 use crate::unicode_tables::{
     LETTER_ASTRAL, LETTER_BMP, LOWER_ASTRAL, LOWER_BMP, MARK_ASTRAL, MARK_BMP,
-    MARK_NONSPACING_ASTRAL, MARK_NONSPACING_BMP, NUMBER_ASTRAL, NUMBER_BMP, PUNCT_ASTRAL,
-    PUNCT_BMP, PUNCTSYM_ASTRAL, PUNCTSYM_BMP, UPPER_ASTRAL, UPPER_BMP,
+    MARK_NONSPACING_ASTRAL, MARK_NONSPACING_BMP, NUMBER_ASTRAL, NUMBER_BMP, PUNCTSYM_ASTRAL,
+    PUNCTSYM_BMP, PUNCT_ASTRAL, PUNCT_BMP, UPPER_ASTRAL, UPPER_BMP,
 };
 
 #[inline]
@@ -77,14 +77,7 @@ pub fn is_unicode_whitespace(cp: u32) -> bool {
     }
     matches!(
         cp,
-        0x85 | 0xA0
-            | 0x1680
-            | 0x2000..=0x200A
-            | 0x2028
-            | 0x2029
-            | 0x202F
-            | 0x205F
-            | 0x3000
+        0x85 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000
     )
 }
 

@@ -55,8 +55,7 @@ impl<T: Tokenizer> PolicyEngine<T> {
             }
         }
 
-        let literal_auto =
-            LiteralAutomaton::new(literal_rules.iter().map(|r| r.pattern.as_str()))?;
+        let literal_auto = LiteralAutomaton::new(literal_rules.iter().map(|r| r.pattern.as_str()))?;
         let regex_auto = RegexAutomaton::new(regex_rules.iter().map(|r| r.pattern.as_str()))
             .map_err(|err| match err {
                 AutomataError::InvalidRegex { index, source } => PolicyError::InvalidRegex {
@@ -364,7 +363,10 @@ impl<T: Tokenizer> PolicyEngine<T> {
                     stage,
                     rule_id: "special_tokens".into(),
                     action: st_policy.action,
-                    message: format!("Detected restricted special token(s): {}", hit_tokens.join(", ")),
+                    message: format!(
+                        "Detected restricted special token(s): {}",
+                        hit_tokens.join(", ")
+                    ),
                 });
             }
         }

@@ -40,7 +40,10 @@ fn rejects_zero_max_steps_and_oob_jump() {
         allowed_specials: vec![],
         special_tokens_action: Action::Allow,
     };
-    assert!(matches!(zero_steps.validate(), Err(IrError::InvalidStepBudget)));
+    assert!(matches!(
+        zero_steps.validate(),
+        Err(IrError::InvalidStepBudget)
+    ));
 
     let oob_jump = PolicyProgram {
         name: "oob".into(),
@@ -100,9 +103,13 @@ fn security_token_stream_annotates_zero_length_edits_and_spans() {
     assert!(stream.tokens[0].flags.contains(TokenFlags::PATTERN_MATCHED));
     assert_eq!(stream.tokens[0].rule_hits, vec!["rule.hello"]);
 
-    assert!(stream.tokens[1].flags.contains(TokenFlags::UNICODE_OBFUSCATED));
+    assert!(stream.tokens[1]
+        .flags
+        .contains(TokenFlags::UNICODE_OBFUSCATED));
     assert!(stream.tokens[1].flags.contains(TokenFlags::SANITIZED));
-    assert!(stream.tokens[1].flags.contains(TokenFlags::CROSSES_TRUST_BOUNDARY));
+    assert!(stream.tokens[1]
+        .flags
+        .contains(TokenFlags::CROSSES_TRUST_BOUNDARY));
     assert_eq!(stream.tokens[1].rule_hits, vec!["guard.zero_width"]);
     assert_eq!(stream.cross_boundary_tokens().len(), 1);
 }

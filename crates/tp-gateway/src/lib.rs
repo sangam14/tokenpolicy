@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
-use tp_capability::{CapabilityDecision, CapabilityError, CapabilityGuard, CapabilityPolicy, ToolCall};
+use tp_capability::{
+    CapabilityDecision, CapabilityError, CapabilityGuard, CapabilityPolicy, ToolCall,
+};
 use tp_detector::{Detector, DetectorError, DetectorReport};
 use tp_ir::SecurityTokenStream;
 use tp_policy::engine::{EvaluationResult, Finding, PolicyEngine};
@@ -148,8 +150,7 @@ impl<T: Tokenizer> Gateway<T> {
             verdict: tv,
             token_count: policy_result.token_count,
             detector_score: detector_report.overall_score,
-            findings_count: policy_result.findings.len()
-                + detector_report.matched_signatures.len(),
+            findings_count: policy_result.findings.len() + detector_report.matched_signatures.len(),
         });
 
         Ok(GatewayResponse {

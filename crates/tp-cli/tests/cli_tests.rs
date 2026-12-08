@@ -15,7 +15,15 @@ const POLICY: &str = concat!(
 #[test]
 fn check_allows_clean_text_with_exit_0() {
     let out = Command::new(BIN)
-        .args(["check", "--tokenizer", TOKENIZER, "--policy", POLICY, "--input", "hello"])
+        .args([
+            "check",
+            "--tokenizer",
+            TOKENIZER,
+            "--policy",
+            POLICY,
+            "--input",
+            "hello",
+        ])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
@@ -45,7 +53,14 @@ fn check_sanitizes_and_prints_json_with_exit_0() {
 #[test]
 fn check_reads_stdin_and_exits_1_with_json_on_block() {
     let mut child = Command::new(BIN)
-        .args(["check", "--tokenizer", TOKENIZER, "--policy", POLICY, "--json"])
+        .args([
+            "check",
+            "--tokenizer",
+            TOKENIZER,
+            "--policy",
+            POLICY,
+            "--json",
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -83,7 +98,14 @@ fn check_missing_policy_exits_2() {
 #[test]
 fn inspect_prints_json_diagnostics_and_exits_0() {
     let out = Command::new(BIN)
-        .args(["inspect", "--tokenizer", TOKENIZER, "--input", "hello", "--json"])
+        .args([
+            "inspect",
+            "--tokenizer",
+            TOKENIZER,
+            "--input",
+            "hello",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));

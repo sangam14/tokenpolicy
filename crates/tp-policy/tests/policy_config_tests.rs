@@ -39,9 +39,12 @@ fn invalid_regex_and_unsupported_extension_return_errors() {
 
 #[test]
 fn rejects_sanitize_action_on_budgets() {
-    let bad_tok = PolicyConfig::from_json_str(r#"{"name":"b","max_tokens":10,"max_tokens_action":"sanitize"}"#);
+    let bad_tok = PolicyConfig::from_json_str(
+        r#"{"name":"b","max_tokens":10,"max_tokens_action":"sanitize"}"#,
+    );
     assert!(matches!(bad_tok, Err(PolicyError::Parse(_))));
 
-    let bad_bytes = PolicyConfig::from_json_str(r#"{"name":"b","max_bytes":10,"max_bytes_action":"sanitize"}"#);
+    let bad_bytes =
+        PolicyConfig::from_json_str(r#"{"name":"b","max_bytes":10,"max_bytes_action":"sanitize"}"#);
     assert!(matches!(bad_bytes, Err(PolicyError::Parse(_))));
 }

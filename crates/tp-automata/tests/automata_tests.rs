@@ -23,7 +23,10 @@ fn empty_literal_automaton_is_noop() {
 #[test]
 fn regex_automaton_matches_in_single_pass_and_replaces_literally() {
     let auto = RegexAutomaton::new([r"(?i)\bignore\s+previous\b", r"\b\d{3}-\d{4}\b"]).unwrap();
-    assert_eq!(auto.matched_indices("please ignore previous 123-4567"), vec![0, 1]);
+    assert_eq!(
+        auto.matched_indices("please ignore previous 123-4567"),
+        vec![0, 1]
+    );
     // Ensure `$1` is treated literally, not as capture expansion.
     assert_eq!(
         auto.replace_index("call 123-4567 now", 1, "$1[REDACTED]"),
@@ -43,9 +46,17 @@ fn matched_spans_and_replacement_spans_align_with_output_text() {
     let spans = lit.matched_spans("a SECRET b TOKEN");
     assert_eq!(spans, vec![(0, 2, 8), (1, 11, 16)]);
 
-    let (replaced, rep_spans) = lit.replace_all_with_spans("a SECRET b TOKEN", |idx| {
-        if idx == 0 { "[REDACTED]" } else { "" }
-    });
+    let (replaced, rep_spans) =
+        lit.replace_all_with_spans(
+            "a SECRET b TOKEN",
+            |idx| {
+                if idx == 0 {
+                    "[REDACTED]"
+                } else {
+                    ""
+                }
+            },
+        );
     assert_eq!(replaced, "a [REDACTED] b ");
     assert_eq!(rep_spans, vec![(0, 2, 12), (1, 15, 15)]);
 

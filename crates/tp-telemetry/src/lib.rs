@@ -83,9 +83,6 @@ impl TelemetrySink {
     }
 
     pub fn recent_events(&self) -> Vec<AuditEvent> {
-        self.events
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.events.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }

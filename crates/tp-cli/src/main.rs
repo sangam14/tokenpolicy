@@ -13,7 +13,10 @@ use tp_unicode::{run_guards, GuardFinding, GuardKind};
 use tuetoken_core::TueTokenizer;
 
 #[derive(Parser)]
-#[command(name = "tokenpolicy", about = "Pure-Rust tokenizer-aware policy engine")]
+#[command(
+    name = "tokenpolicy",
+    about = "Pure-Rust tokenizer-aware policy engine"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

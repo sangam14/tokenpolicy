@@ -4,6 +4,9 @@ use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use regex::{Regex, RegexSet};
 use thiserror::Error;
 
+/// `(pattern_index, old_start, old_end, new_start, new_end)` recorded during single-pass edits.
+pub type LiteralEdit = (usize, usize, usize, usize, usize);
+
 #[derive(Debug, Error)]
 pub enum AutomataError {
     #[error("invalid regex at index {index}: {source}")]
@@ -81,12 +84,12 @@ impl LiteralAutomaton {
             .collect()
     }
 
-    /// Single-pass leftmost-longest replacement returning `(new_text, Vec<(pattern_index, old_start, old_end, new_start, new_end)>)`.
+    /// Single-pass leftmost-longest replacement returning `(new_text, Vec<LiteralEdit>)`.
     pub fn replace_all_with_edits<'a, F>(
         &self,
         text: &str,
         mut replacer: F,
-    ) -> (String, Vec<(usize, usize, usize, usize, usize)>)
+    ) -> (String, Vec<LiteralEdit>)
     where
         F: FnMut(usize) -> &'a str,
     {
@@ -170,7 +173,8 @@ impl RegexAutomaton {
         }
         let mut regexes = Vec::with_capacity(pats.len());
         for (index, pat) in pats.iter().enumerate() {
-            let re = Regex::new(pat).map_err(|source| AutomataError::InvalidRegex { index, source })?;
+            let re =
+                Regex::new(pat).map_err(|source| AutomataError::InvalidRegex { index, source })?;
             regexes.push(re);
         }
         let set = RegexSet::new(&pats).map_err(|e| AutomataError::Build(e.to_string()))?;

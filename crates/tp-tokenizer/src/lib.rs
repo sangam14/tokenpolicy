@@ -1,5 +1,10 @@
 use thiserror::Error;
 
+/// `(start, end)` UTF-8 byte offset span in input text.
+pub type ByteOffset = (usize, usize);
+/// Token IDs paired with their corresponding UTF-8 byte offsets.
+pub type EncodedOffsets = (Vec<u32>, Vec<ByteOffset>);
+
 #[derive(Debug, Error)]
 pub enum TokenizerError {
     #[error("tokenizer error: {0}")]
@@ -17,7 +22,7 @@ pub trait Tokenizer: Send + Sync {
         &self,
         _text: &str,
         _add_special_tokens: bool,
-    ) -> Result<(Vec<u32>, Vec<(usize, usize)>), TokenizerError> {
+    ) -> Result<EncodedOffsets, TokenizerError> {
         Err(TokenizerError::Backend(
             "offsets not supported by this tokenizer".into(),
         ))
@@ -75,17 +80,21 @@ impl Tokenizer for TueTokenAdapter {
         &self,
         text: &str,
         add_special_tokens: bool,
-    ) -> Result<(Vec<u32>, Vec<(usize, usize)>), TokenizerError> {
+    ) -> Result<EncodedOffsets, TokenizerError> {
         self.inner
             .encode_with_offsets(text, add_special_tokens)
             .map_err(|e| TokenizerError::Backend(e.to_string()))
     }
 
     fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String, TokenizerError> {
-        self.inner.decode(ids, skip_special_tokens).map_err(|e| match e {
-            tuetoken_core::TueTokenError::InvalidTokenId(id) => TokenizerError::InvalidTokenId(id),
-            other => TokenizerError::Backend(other.to_string()),
-        })
+        self.inner
+            .decode(ids, skip_special_tokens)
+            .map_err(|e| match e {
+                tuetoken_core::TueTokenError::InvalidTokenId(id) => {
+                    TokenizerError::InvalidTokenId(id)
+                }
+                other => TokenizerError::Backend(other.to_string()),
+            })
     }
 
     fn count_tokens(&self, text: &str, add_special_tokens: bool) -> Result<usize, TokenizerError> {

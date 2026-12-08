@@ -5,18 +5,30 @@ use tp_vm::{CompiledProgram, Vm, VmError, VmVerdict};
 
 struct ByteTok;
 impl Tokenizer for ByteTok {
-    fn name(&self) -> &str { "byte" }
-    fn vocab_size(&self) -> usize { 256 }
+    fn name(&self) -> &str {
+        "byte"
+    }
+    fn vocab_size(&self) -> usize {
+        256
+    }
     fn encode(&self, text: &str, _add: bool) -> Result<Vec<u32>, TokenizerError> {
         Ok(text.bytes().map(|b| b as u32).collect())
     }
     fn decode(&self, ids: &[u32], _skip: bool) -> Result<String, TokenizerError> {
         Ok(String::from_utf8_lossy(&ids.iter().map(|&i| i as u8).collect::<Vec<_>>()).into_owned())
     }
-    fn id_to_token(&self, _id: u32) -> Option<&str> { None }
-    fn token_to_id(&self, _tok: &str) -> Option<u32> { None }
-    fn special_tokens(&self) -> &[String] { &[] }
-    fn is_special_token(&self, _id: u32) -> bool { false }
+    fn id_to_token(&self, _id: u32) -> Option<&str> {
+        None
+    }
+    fn token_to_id(&self, _tok: &str) -> Option<u32> {
+        None
+    }
+    fn special_tokens(&self) -> &[String] {
+        &[]
+    }
+    fn is_special_token(&self, _id: u32) -> bool {
+        false
+    }
 }
 
 #[test]

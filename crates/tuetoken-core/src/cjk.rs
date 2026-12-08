@@ -565,13 +565,23 @@ pub struct CjkScan {
 impl CjkScan {
     #[inline(always)]
     pub fn new(start: usize) -> Self {
-        Self { pos: start, pending_cjk_end: 0 }
+        Self {
+            pos: start,
+            pending_cjk_end: 0,
+        }
     }
 
     /// Fill chunk end byte offsets into `ends[k..cap]` from `b[self.pos..stop]`.
     /// Returns the updated `k`. Requires `stop <= u32::MAX as usize`.
     #[inline]
-    pub fn fill(&mut self, b: &[u8], stop: usize, ends: &mut [u32], mut k: usize, cap: usize) -> usize {
+    pub fn fill(
+        &mut self,
+        b: &[u8],
+        stop: usize,
+        ends: &mut [u32],
+        mut k: usize,
+        cap: usize,
+    ) -> usize {
         while k < cap && self.pos < stop {
             // Drain any pending mixed-kana Stage-2 piece via exact `Stage::Main`.
             if self.pending_cjk_end != 0 {
@@ -630,7 +640,10 @@ impl CjkScan {
                     me
                 } else {
                     let mut q = i + 1;
-                    while q < stop && !is_stage12_boundary(b, q) && main_match_gap(b, q, stop).is_none() {
+                    while q < stop
+                        && !is_stage12_boundary(b, q)
+                        && main_match_gap(b, q, stop).is_none()
+                    {
                         let c = b[q];
                         q += if c < 0x80 { 1 } else { decode(b, q).1 };
                     }
@@ -686,7 +699,8 @@ impl CjkScan {
                     if !is_cjk(cp) {
                         break;
                     }
-                    if all_lm && !(0x4E00..=0x9FA5).contains(&cp) && !(is_letter(cp) || is_mark(cp)) {
+                    if all_lm && !(0x4E00..=0x9FA5).contains(&cp) && !(is_letter(cp) || is_mark(cp))
+                    {
                         all_lm = false;
                     }
                     q += l;
@@ -706,7 +720,8 @@ impl CjkScan {
                 me
             } else {
                 let mut q = i + l0;
-                while q < stop && !is_stage12_boundary(b, q) && main_match_gap(b, q, stop).is_none() {
+                while q < stop && !is_stage12_boundary(b, q) && main_match_gap(b, q, stop).is_none()
+                {
                     let c = b[q];
                     q += if c < 0x80 { 1 } else { decode(b, q).1 };
                 }
@@ -766,20 +781,61 @@ mod tests {
     #[test]
     fn cjk_scan_matches_three_stage_reference_fuzz() {
         let pool: &[&str] = &[
-            "a", "Z", "0", "9", " ", "  ", "\t", "\n", "\r", "\r\n", "_", ".", "!", "$", "(", ")",
-            "/", "\x00", "\x01", "\x7f", "é", "e\u{0301}", "中", "国", "人", "あ", "ア",
-            "\u{30A0}", "\u{30FB}", "\u{3099}", "\u{309B}", "\u{30FC}", "。", "，",
-            "\u{0662}", "\u{00B2}", "\u{00A0}", "\u{200D}", "🚀", "—", "“",
+            "a",
+            "Z",
+            "0",
+            "9",
+            " ",
+            "  ",
+            "\t",
+            "\n",
+            "\r",
+            "\r\n",
+            "_",
+            ".",
+            "!",
+            "$",
+            "(",
+            ")",
+            "/",
+            "\x00",
+            "\x01",
+            "\x7f",
+            "é",
+            "e\u{0301}",
+            "中",
+            "国",
+            "人",
+            "あ",
+            "ア",
+            "\u{30A0}",
+            "\u{30FB}",
+            "\u{3099}",
+            "\u{309B}",
+            "\u{30FC}",
+            "。",
+            "，",
+            "\u{0662}",
+            "\u{00B2}",
+            "\u{00A0}",
+            "\u{200D}",
+            "🚀",
+            "—",
+            "“",
         ];
         let mut seed = 0x1234_5678_9abc_def0u64;
         let mut cur = Vec::new();
         let mut nxt = Vec::new();
         for case in 0..20_000 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let len = ((seed >> 33) % 24) as usize;
             let mut s = String::new();
             for _ in 0..len {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 s.push_str(pool[((seed >> 33) as usize) % pool.len()]);
             }
             chunk_ranges(&s, &mut cur, &mut nxt);
@@ -789,7 +845,9 @@ mod tests {
             // Also prove `\n` + (ASCII alnum or CJK 0xE4..=0xE9) split-point invariance!
             let b = s.as_bytes();
             for p in 1..b.len() {
-                if b[p - 1] == b'\n' && (b[p].is_ascii_alphanumeric() || (0xE4..=0xE9).contains(&b[p])) {
+                if b[p - 1] == b'\n'
+                    && (b[p].is_ascii_alphanumeric() || (0xE4..=0xE9).contains(&b[p]))
+                {
                     let mut left = scan_all(&s[..p]);
                     let right = scan_all(&s[p..]);
                     left.extend(right.into_iter().map(|(x, y)| (x + p, y + p)));

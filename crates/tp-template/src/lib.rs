@@ -77,7 +77,10 @@ impl TemplateBuilder {
 
     /// Render `(role, content, optional_trust)` segments into ChatML format while
     /// blocking any untrusted segment that contains a reserved delimiter.
-    pub fn render(&self, segments: &[(Role, &str, Option<TrustLevel>)]) -> Result<RenderedPrompt, TemplateError> {
+    pub fn render(
+        &self,
+        segments: &[(Role, &str, Option<TrustLevel>)],
+    ) -> Result<RenderedPrompt, TemplateError> {
         let mut text = String::new();
         let mut provenance = ProvenanceMap::new();
 
@@ -100,7 +103,12 @@ impl TemplateBuilder {
 
             let c_start = text.len();
             text.push_str(content);
-            provenance.push(c_start, text.len(), trust, format!("role.{}", role.as_str()));
+            provenance.push(
+                c_start,
+                text.len(),
+                trust,
+                format!("role.{}", role.as_str()),
+            );
 
             let f_start = text.len();
             text.push_str("\n<|im_end|>\n");

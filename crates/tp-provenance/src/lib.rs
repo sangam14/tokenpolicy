@@ -99,7 +99,16 @@ pub fn build_security_token_stream<T: Tokenizer>(
     annotations: &[SpanAnnotation],
 ) -> Result<SecurityTokenStream, TokenizerError> {
     let (ids, offsets) = match tokenizer.encode_with_offsets(text, add_special_tokens) {
-        Ok(pair) => pair,
+        Ok((ids, offsets)) => {
+            if ids.len() != offsets.len() {
+                return Err(TokenizerError::Backend(format!(
+                    "encode_with_offsets returned mismatched lengths ({} ids vs {} offsets)",
+                    ids.len(),
+                    offsets.len()
+                )));
+            }
+            (ids, offsets)
+        }
         Err(_) => {
             let ids = tokenizer.encode(text, add_special_tokens)?;
             let offsets = vec![(0, text.len()); ids.len()];

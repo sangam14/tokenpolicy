@@ -10,7 +10,9 @@ fn renders_chatml_with_provenance_and_blocks_delimiter_injection() {
             (Role::User, "Hello!", None),
         ])
         .unwrap();
-    assert!(rendered.text.contains("<|im_start|>system\nYou are helpful.\n<|im_end|>"));
+    assert!(rendered
+        .text
+        .contains("<|im_start|>system\nYou are helpful.\n<|im_end|>"));
     assert!(rendered.provenance.spans().len() >= 6);
 
     let err = builder

@@ -34,7 +34,6 @@ pub const PACK20_MAX_TOK: u32 = (1 << 20) - 1;
 #[cfg(test)]
 pub static DENSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-
 pub struct ChunkTable {
     entries: HugeVec<Entry>,
     bloom: Vec<u64>,
@@ -54,7 +53,11 @@ pub unsafe fn pack_short_safe(p: *const u8, len: usize) -> (u64, u64) {
     let (lo, hi_bytes) = if len >= 8 {
         let lo = u64::from_le((p as *const u64).read_unaligned());
         let hi_raw = u64::from_le((p.add(len - 8) as *const u64).read_unaligned());
-        let hi_bytes = if len > 8 { hi_raw >> ((16 - len) * 8) } else { 0 };
+        let hi_bytes = if len > 8 {
+            hi_raw >> ((16 - len) * 8)
+        } else {
+            0
+        };
         (lo, hi_bytes)
     } else if len >= 4 {
         let a = u32::from_le((p as *const u32).read_unaligned()) as u64;
@@ -215,7 +218,11 @@ impl ChunkTable {
         #[cfg(not(test))]
         let dense = false;
         let spread = 2usize;
-        while if dense { cap * 3 < pairs.len() * 4 } else { cap < pairs.len() * spread } {
+        while if dense {
+            cap * 3 < pairs.len() * 4
+        } else {
+            cap < pairs.len() * spread
+        } {
             cap <<= 1;
         }
         let bits = cap.trailing_zeros();
@@ -397,9 +404,13 @@ impl ChunkTable {
     }
 
     #[cfg(test)]
-    pub fn slots(&self) -> usize { self.entries.len() }
+    pub fn slots(&self) -> usize {
+        self.entries.len()
+    }
     #[cfg(test)]
-    pub fn entry_bytes(&self) -> usize { std::mem::size_of_val(&self.entries[0]) }
+    pub fn entry_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.entries[0])
+    }
 
     #[inline(always)]
     pub fn get_h(&self, lo: u64, hi: u64, h: u64) -> Option<u32> {
@@ -508,7 +519,11 @@ impl<T: Copy> HugeVec<T> {
 
     #[inline]
     pub fn empty() -> Self {
-        HugeVec { ptr: std::ptr::NonNull::dangling().as_ptr(), len: 0, cap: 0 }
+        HugeVec {
+            ptr: std::ptr::NonNull::dangling().as_ptr(),
+            len: 0,
+            cap: 0,
+        }
     }
 
     /// Allocate `len` all-zero elements (with Linux 2 MiB THP before zeroing).
@@ -663,7 +678,6 @@ impl DynCache {
         self.arena.clear();
     }
 
-
     #[inline(always)]
     pub fn get(&self, lo: u64, hi: u64) -> Option<&[u32]> {
         self.get_h(lo, hi, hash(lo, hi))
@@ -730,7 +744,12 @@ impl DynCache {
             self.evictions += 1;
         }
         set.w[1] = set.w[0];
-        set.w[0] = DEntry { lo, hi, toks: t, meta: self.tag | n };
+        set.w[0] = DEntry {
+            lo,
+            hi,
+            toks: t,
+            meta: self.tag | n,
+        };
         if self.evictions >= self.e.len() / 4 && self.bits < DYN_MAX_BITS {
             self.grow();
         }
@@ -764,7 +783,9 @@ mod tests {
 
     #[test]
     fn pack_wide_matches_pack() {
-        let src: Vec<u8> = (0u8..64).map(|x| x.wrapping_mul(37).wrapping_add(1)).collect();
+        let src: Vec<u8> = (0u8..64)
+            .map(|x| x.wrapping_mul(37).wrapping_add(1))
+            .collect();
         for start in 0..32 {
             for len in 1..=MAX_KEY {
                 let a = pack(&src[start..start + len]);
@@ -875,7 +896,9 @@ impl ArenaMap {
         if key.len() > u16::MAX as usize || toks.len() > u16::MAX as usize {
             return false;
         }
-        if self.keys.len() + key.len() > u32::MAX as usize || self.toks.len() + toks.len() > u32::MAX as usize {
+        if self.keys.len() + key.len() > u32::MAX as usize
+            || self.toks.len() + toks.len() > u32::MAX as usize
+        {
             return false;
         }
         if self.slots.is_empty() || (self.len + 1) * 2 > self.slots.len() {
@@ -941,7 +964,13 @@ impl LongCache {
             if self.maps.len() >= LONG_MAPS {
                 self.maps.pop();
             }
-            self.maps.insert(0, LongMap { owner, ..Default::default() });
+            self.maps.insert(
+                0,
+                LongMap {
+                    owner,
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -953,7 +982,9 @@ impl LongCache {
 
     #[inline]
     pub fn put_h(&mut self, owner: u64, key: &[u8], h: u64, toks: &[u32]) {
-        let Some(m) = self.maps.first_mut().filter(|m| m.owner == owner) else { return };
+        let Some(m) = self.maps.first_mut().filter(|m| m.owner == owner) else {
+            return;
+        };
         if key.len() > LONG_MAX_BYTES {
             return;
         }
@@ -1008,7 +1039,11 @@ impl<const W: usize> STable<W> {
         // tables to 2 MiB so `MADV_HUGEPAGE` actually backs them with 2 MiB THP
         // (unaligned glibc mmap + 16B header yields 0 KiB AnonHugePages!).
         #[cfg(target_os = "linux")]
-        let align = if bytes >= (2 << 20) { 2 << 20 } else { sz.next_power_of_two().max(64) };
+        let align = if bytes >= (2 << 20) {
+            2 << 20
+        } else {
+            sz.next_power_of_two().max(64)
+        };
         #[cfg(not(target_os = "linux"))]
         let align = sz.next_power_of_two().max(64);
         std::alloc::Layout::from_size_align(bytes, align).expect("table layout")
@@ -1021,7 +1056,12 @@ impl<const W: usize> STable<W> {
         // 0 = empty). Extra PROBE_MAX tail slots eliminate wrap-around checks
         // in every probe loop. Freed in Drop with the same layout.
         let ptr = unsafe { alloc_zeroed_huge(layout) } as *mut SSlot<W>;
-        Box::new(STable { ptr, len: n, shift: 64 - bits, count: PaddedCount(AtomicUsize::new(0)) })
+        Box::new(STable {
+            ptr,
+            len: n,
+            shift: 64 - bits,
+            count: PaddedCount(AtomicUsize::new(0)),
+        })
     }
 
     #[inline(always)]
@@ -1116,10 +1156,7 @@ fn pack_6_words(toks: &[u32]) -> Option<([u32; 3], u32)> {
         | ((t2 as u64) << 40)
         | ((((t5 >> 16) & 0xF) as u64) << 60);
     let b = t3 | ((t4 & 0xFFF) << 20);
-    let meta = 3u32
-        | (((n - 4) as u32) << 2)
-        | (((t4 >> 12) & 0xFF) << 4)
-        | ((t5 & 0xFFFF) << 12);
+    let meta = 3u32 | (((n - 4) as u32) << 2) | (((t4 >> 12) & 0xFF) << 4) | ((t5 & 0xFFFF) << 12);
     Some(([a as u32, (a >> 32) as u32, b], meta))
 }
 
@@ -1423,13 +1460,21 @@ impl<const W: usize> SharedTable<W> {
     /// Change the memory cap (MiB) of the live table. 0 = stop learning.
     pub fn set_limit_mib(&self, max_mib: usize) {
         let slots = (max_mib << 20) / std::mem::size_of::<SSlot<W>>();
-        let bits = if slots < 2 { 0 } else { usize::BITS - 1 - slots.leading_zeros() };
+        let bits = if slots < 2 {
+            0
+        } else {
+            usize::BITS - 1 - slots.leading_zeros()
+        };
         self.max_bits.store(bits, Ordering::Relaxed);
     }
 
     pub fn limit_mib(&self) -> usize {
         let b = self.max_bits.load(Ordering::Relaxed);
-        if b == 0 { 0 } else { ((1usize << b) * std::mem::size_of::<SSlot<W>>()) >> 20 }
+        if b == 0 {
+            0
+        } else {
+            ((1usize << b) * std::mem::size_of::<SSlot<W>>()) >> 20
+        }
     }
 
     #[inline(always)]
@@ -1471,7 +1516,10 @@ impl<const W: usize> SharedTable<W> {
             if m == 0 {
                 return None;
             }
-            if m & 3 == 2 && s.lo.load(Ordering::Relaxed) == lo && s.hi.load(Ordering::Relaxed) == hi {
+            if m & 3 == 2
+                && s.lo.load(Ordering::Relaxed) == lo
+                && s.hi.load(Ordering::Relaxed) == hi
+            {
                 let mut v = [0u32; W];
                 for (d, x) in v.iter_mut().zip(s.toks.iter()) {
                     *d = x.load(Ordering::Relaxed);
@@ -1540,7 +1588,10 @@ impl<const W: usize> SharedTable<W> {
             let s = t.slot(home + step);
             let mut m = s.meta.load(Ordering::Acquire);
             if m == 0 {
-                match s.meta.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed) {
+                match s
+                    .meta
+                    .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+                {
                     Ok(_) => {
                         s.lo.store(lo, Ordering::Relaxed);
                         s.hi.store(hi, Ordering::Relaxed);
@@ -1581,7 +1632,9 @@ impl<const W: usize> SharedTable<W> {
 
     #[cfg(test)]
     pub fn presize(&self, bits: u32) {
-        let old = self.cur.swap(Box::into_raw(STable::<W>::new(bits)), Ordering::AcqRel);
+        let old = self
+            .cur
+            .swap(Box::into_raw(STable::<W>::new(bits)), Ordering::AcqRel);
         self.retired.lock().unwrap().push(old);
     }
 
@@ -1597,7 +1650,11 @@ impl<const W: usize> SharedTable<W> {
     #[cold]
     #[inline(never)]
     fn grow_to(&self, old: &STable<W>, bits: u32) {
-        if self.growing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        if self
+            .growing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
             return;
         }
         let cur = self.cur.load(Ordering::Acquire);
@@ -1652,13 +1709,23 @@ impl<const W: usize> SharedTable<W> {
         new.count.0.store(total, Ordering::Relaxed);
         #[cfg(test)]
         if std::env::var("TT_DIAG").is_ok() {
-            eprintln!("grow -> 2^{} ({total} entries) {:?}", new.bits(), t0.elapsed());
+            eprintln!(
+                "grow -> 2^{} ({total} entries) {:?}",
+                new.bits(),
+                t0.elapsed()
+            );
         }
         self.cur.store(newp, Ordering::Release);
         self.grow_job.store(std::ptr::null_mut(), Ordering::Release);
         job.finished.store(true, Ordering::Release);
-        self.retired.lock().unwrap_or_else(|e| e.into_inner()).push(cur);
-        self.retired_jobs.lock().unwrap_or_else(|e| e.into_inner()).push(jobp);
+        self.retired
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(cur);
+        self.retired_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(jobp);
         self.growing.store(false, Ordering::Release);
     }
 }
@@ -1718,10 +1785,20 @@ impl<const W: usize> Drop for SharedTable<W> {
         // freed exactly once.
         unsafe {
             drop(Box::from_raw(*self.cur.get_mut()));
-            for p in self.retired.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            for p in self
+                .retired
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain(..)
+            {
                 drop(Box::from_raw(p));
             }
-            for jp in self.retired_jobs.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            for jp in self
+                .retired_jobs
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain(..)
+            {
                 drop(Box::from_raw(jp));
             }
         }
@@ -1739,7 +1816,10 @@ mod shared_tests {
         let t: SharedTable<11> = SharedTable::new(8);
         let v: Vec<u32> = (1..=11).collect();
         t.put(5, 1 << 56, hash(5, 1 << 56), &v);
-        assert_eq!(t.get(5, 1 << 56, hash(5, 1 << 56)), Some(([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 11)));
+        assert_eq!(
+            t.get(5, 1 << 56, hash(5, 1 << 56)),
+            Some(([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 11))
+        );
     }
 
     /// At the memory cap the table stops inserting at 5/8 load instead of
@@ -1751,12 +1831,18 @@ mod shared_tests {
             t.put(k, 1 << 56, hash(k, 1 << 56), &[1]);
         }
         let slots = (1usize << 20) / 32;
-        assert!(t.len() <= slots * 5 / 8 + 1, "len {} > 5/8 of {slots}", t.len());
+        assert!(
+            t.len() <= slots * 5 / 8 + 1,
+            "len {} > 5/8 of {slots}",
+            t.len()
+        );
         assert!(t.len() >= slots / 2);
         // what is stored is still found
         let mut found = 0;
         for k in 1..200_000u64 {
-            if t.get(k, 1 << 56, hash(k, 1 << 56)).is_some() { found += 1; }
+            if t.get(k, 1 << 56, hash(k, 1 << 56)).is_some() {
+                found += 1;
+            }
         }
         assert_eq!(found, t.len());
     }
@@ -1764,7 +1850,9 @@ mod shared_tests {
     #[test]
     fn shared_table_concurrent_insert_get() {
         let t: SharedTable = SharedTable::new(64);
-        let keys: Vec<(u64, u64)> = (0..200_000u64).map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15), (i % 15 + 1) << 56)).collect();
+        let keys: Vec<(u64, u64)> = (0..200_000u64)
+            .map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15), (i % 15 + 1) << 56))
+            .collect();
         std::thread::scope(|sc| {
             for w in 0..8 {
                 let (t, keys) = (&t, &keys);
@@ -1778,7 +1866,9 @@ mod shared_tests {
                         if let Some((v, n)) = t.get(lo, hi, hash(lo, hi)) {
                             assert_eq!(n, (j % 3) + 1);
                             assert_eq!(v[0], j as u32);
-                            if n > 1 { assert_eq!(v[1], (j as u32) ^ 0xABCD); }
+                            if n > 1 {
+                                assert_eq!(v[1], (j as u32) ^ 0xABCD);
+                            }
                         }
                     }
                 });
@@ -1796,8 +1886,15 @@ mod shared_tests {
             let v = [j as u32, (j as u32) ^ 0xABCD, 7];
             t.put(lo, hi, hash(lo, hi), &v[..(j % 3) + 1]);
         }
-        let found = keys.iter().filter(|&&(lo, hi)| t.get(lo, hi, hash(lo, hi)).is_some()).count();
-        assert!(found * 100 >= keys.len() * 99, "found {found} of {}", keys.len());
+        let found = keys
+            .iter()
+            .filter(|&&(lo, hi)| t.get(lo, hi, hash(lo, hi)).is_some())
+            .count();
+        assert!(
+            found * 100 >= keys.len() * 99,
+            "found {found} of {}",
+            keys.len()
+        );
     }
 
     #[test]
@@ -1807,7 +1904,9 @@ mod shared_tests {
             let key = format!("chunk_{cnt:02}_abc");
             let (lo, hi) = pack(key.as_bytes());
             let h = hash(lo, hi);
-            let want: Vec<u32> = (0..cnt as u32).map(|i| (i * 199_991 + 17) & PACK20_MAX_TOK).collect();
+            let want: Vec<u32> = (0..cnt as u32)
+                .map(|i| (i * 199_991 + 17) & PACK20_MAX_TOK)
+                .collect();
             assert!(t.put_6(lo, hi, h, &want));
             let (got, gn) = t.get_6(lo, hi, h).unwrap();
             assert_eq!((gn, &got[..gn]), (cnt, want.as_slice()));
@@ -1870,7 +1969,9 @@ pub static SPILL_PUTS: AtomicU64 = AtomicU64::new(0);
 impl SpillMap {
     pub fn new(limit_bytes: usize) -> Self {
         SpillMap {
-            shards: (0..SPILL_SHARDS).map(|_| std::sync::RwLock::new(ArenaMap::default())).collect(),
+            shards: (0..SPILL_SHARDS)
+                .map(|_| std::sync::RwLock::new(ArenaMap::default()))
+                .collect(),
             bytes: PaddedCount(AtomicUsize::new(0)),
             limit: AtomicUsize::new(limit_bytes),
         }
@@ -2023,7 +2124,12 @@ impl LTable {
         let n = 1usize << bits;
         let layout = Self::layout(n);
         let ptr = unsafe { alloc_zeroed_huge(layout) } as *mut LSlot;
-        Box::new(LTable { ptr, len: n, shift: 64 - bits, count: PaddedCount(AtomicUsize::new(0)) })
+        Box::new(LTable {
+            ptr,
+            len: n,
+            shift: 64 - bits,
+            count: PaddedCount(AtomicUsize::new(0)),
+        })
     }
 
     #[inline(always)]
@@ -2057,9 +2163,18 @@ fn pack_11_words(toks: &[u32]) -> Option<([u32; 7], u32)> {
     if or_all > PACK20_MAX_TOK {
         return None;
     }
-    let w0 = (t[0] as u64) | ((t[1] as u64) << 20) | ((t[2] as u64) << 40) | (((t[9] & 0xF) as u64) << 60);
-    let w1 = (t[3] as u64) | ((t[4] as u64) << 20) | ((t[5] as u64) << 40) | ((((t[9] >> 4) & 0xF) as u64) << 60);
-    let w2 = (t[6] as u64) | ((t[7] as u64) << 20) | ((t[8] as u64) << 40) | ((((t[9] >> 8) & 0xF) as u64) << 60);
+    let w0 = (t[0] as u64)
+        | ((t[1] as u64) << 20)
+        | ((t[2] as u64) << 40)
+        | (((t[9] & 0xF) as u64) << 60);
+    let w1 = (t[3] as u64)
+        | ((t[4] as u64) << 20)
+        | ((t[5] as u64) << 40)
+        | ((((t[9] >> 4) & 0xF) as u64) << 60);
+    let w2 = (t[6] as u64)
+        | ((t[7] as u64) << 20)
+        | ((t[8] as u64) << 40)
+        | ((((t[9] >> 8) & 0xF) as u64) << 60);
     let w3 = t[10] | (((t[9] >> 12) & 0xFF) << 20);
     let words = [
         w0 as u32,
@@ -2264,29 +2379,28 @@ impl LGrowJob {
             type LRingItem = ([u64; 4], [u32; 7], u32, u64, usize);
             let mut ring: [LRingItem; RING] = [([0u64; 4], [0u32; 7], 0, 0, 0); RING];
             let mut rlen = 0usize;
-            let flush_one = |item: LRingItem,
-                             local_copied: &mut usize,
-                             local_ov: &mut Vec<LongOverflow>| {
-                let (k, tv, m, h, mut j) = item;
-                if j >= d_lo && j < d_hi {
-                    while j < d_hi {
-                        let d = new_t.slot(j);
-                        if d.meta.load(Ordering::Relaxed) == 0 {
-                            for (dst, &val) in d.k.iter().zip(k.iter()) {
-                                dst.store(val, Ordering::Relaxed);
+            let flush_one =
+                |item: LRingItem, local_copied: &mut usize, local_ov: &mut Vec<LongOverflow>| {
+                    let (k, tv, m, h, mut j) = item;
+                    if j >= d_lo && j < d_hi {
+                        while j < d_hi {
+                            let d = new_t.slot(j);
+                            if d.meta.load(Ordering::Relaxed) == 0 {
+                                for (dst, &val) in d.k.iter().zip(k.iter()) {
+                                    dst.store(val, Ordering::Relaxed);
+                                }
+                                for (dst, &val) in d.toks.iter().zip(tv.iter()) {
+                                    dst.store(val, Ordering::Relaxed);
+                                }
+                                d.meta.store(m, Ordering::Relaxed);
+                                *local_copied += 1;
+                                return;
                             }
-                            for (dst, &val) in d.toks.iter().zip(tv.iter()) {
-                                dst.store(val, Ordering::Relaxed);
-                            }
-                            d.meta.store(m, Ordering::Relaxed);
-                            *local_copied += 1;
-                            return;
+                            j += 1;
                         }
-                        j += 1;
                     }
-                }
-                local_ov.push((k, tv, m, h));
-            };
+                    local_ov.push((k, tv, m, h));
+                };
             for i in s_lo..s_hi {
                 let s = old_t.slot(i);
                 let mut m = s.meta.load(Ordering::Acquire);
@@ -2484,7 +2598,10 @@ impl SharedLongTable {
             let s = t.slot(home + step);
             let mut m = s.meta.load(Ordering::Acquire);
             if m == 0 {
-                match s.meta.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed) {
+                match s
+                    .meta
+                    .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+                {
                     Ok(_) => {
                         for (dst, &val) in s.k.iter().zip(k.iter()) {
                             dst.store(val, Ordering::Relaxed);
@@ -2529,7 +2646,11 @@ impl SharedLongTable {
     #[cold]
     #[inline(never)]
     fn init_table(&self) -> *mut LTable {
-        if self.growing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        if self
+            .growing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
             while self.growing.load(Ordering::Acquire) {
                 std::thread::yield_now();
             }
@@ -2550,7 +2671,11 @@ impl SharedLongTable {
     #[cold]
     #[inline(never)]
     fn grow_to(&self, old: &LTable, bits: u32) {
-        if self.growing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        if self
+            .growing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
             return;
         }
         let cur = self.cur.load(Ordering::Acquire);
@@ -2605,8 +2730,14 @@ impl SharedLongTable {
         self.cur.store(newp, Ordering::Release);
         self.grow_job.store(std::ptr::null_mut(), Ordering::Release);
         job.finished.store(true, Ordering::Release);
-        self.retired.lock().unwrap_or_else(|e| e.into_inner()).push(cur);
-        self.retired_jobs.lock().unwrap_or_else(|e| e.into_inner()).push(jobp);
+        self.retired
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(cur);
+        self.retired_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(jobp);
         self.growing.store(false, Ordering::Release);
     }
 }
@@ -2618,10 +2749,20 @@ impl Drop for SharedLongTable {
             if !cur.is_null() {
                 drop(Box::from_raw(cur));
             }
-            for p in self.retired.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            for p in self
+                .retired
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain(..)
+            {
                 drop(Box::from_raw(p));
             }
-            for jp in self.retired_jobs.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            for jp in self
+                .retired_jobs
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain(..)
+            {
                 drop(Box::from_raw(jp));
             }
         }
@@ -2645,7 +2786,9 @@ mod long_table_tests {
             assert_eq!(k, pack32_at(&padded, 0, len));
             let h = hash32(k);
             let ntok = 1 + (len % 11); // tests 1..=11 tokens!
-            let want: Vec<u32> = (0..ntok as u32).map(|i| (i * 173_111 + len as u32) & PACK20_MAX_TOK).collect();
+            let want: Vec<u32> = (0..ntok as u32)
+                .map(|i| (i * 173_111 + len as u32) & PACK20_MAX_TOK)
+                .collect();
             assert_eq!(t.get_into(k, h, &mut out), LongHit::Empty);
             assert!(t.put(k, h, &want));
             out.clear();
@@ -2682,7 +2825,9 @@ mod long_table_tests {
                     for (j, &(k, h)) in keys.iter().enumerate() {
                         if j % 8 == w || j < 200 {
                             let n = 1 + (j % 11);
-                            let v: Vec<u32> = (0..n as u32).map(|x| ((j as u32) * 7 + x) & PACK20_MAX_TOK).collect();
+                            let v: Vec<u32> = (0..n as u32)
+                                .map(|x| ((j as u32) * 7 + x) & PACK20_MAX_TOK)
+                                .collect();
                             let _ = t.put(k, h, &v);
                         }
                         out.clear();
@@ -2704,7 +2849,11 @@ mod long_table_tests {
                 found += 1;
             }
         }
-        assert!(found * 100 >= keys.len() * 99, "found only {found} of {}", keys.len());
+        assert!(
+            found * 100 >= keys.len() * 99,
+            "found only {found} of {}",
+            keys.len()
+        );
     }
 
     #[test]

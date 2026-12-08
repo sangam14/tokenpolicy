@@ -67,6 +67,11 @@ struct RawModel {
     merges: Option<Vec<Value>>,
 }
 
+/// `(start, end)` UTF-8 byte offset span in input text.
+pub type ByteOffset = (usize, usize);
+/// Token IDs paired with their corresponding UTF-8 byte offsets.
+pub type EncodedOffsets = (Vec<u32>, Vec<ByteOffset>);
+
 /// Pure-Rust BPE tokenizer backed by `tuetoken`'s `MergeMap` and pre-tokenizer.
 pub struct TueTokenizer {
     vocab: Vec<Option<String>>,
@@ -145,16 +150,26 @@ fn parse_merge_entry(val: &Value) -> Result<(String, String), TueTokenError> {
     match val {
         Value::String(s) => {
             let mut parts = s.splitn(2, ' ');
-            let a = parts.next().ok_or_else(|| TueTokenError::InvalidTokenizer("empty merge".into()))?;
-            let b = parts.next().ok_or_else(|| TueTokenError::InvalidTokenizer(format!("invalid merge: {s}")))?;
+            let a = parts
+                .next()
+                .ok_or_else(|| TueTokenError::InvalidTokenizer("empty merge".into()))?;
+            let b = parts
+                .next()
+                .ok_or_else(|| TueTokenError::InvalidTokenizer(format!("invalid merge: {s}")))?;
             Ok((a.to_string(), b.to_string()))
         }
         Value::Array(arr) if arr.len() == 2 => {
-            let a = arr[0].as_str().ok_or_else(|| TueTokenError::InvalidTokenizer("non-string merge part".into()))?;
-            let b = arr[1].as_str().ok_or_else(|| TueTokenError::InvalidTokenizer("non-string merge part".into()))?;
+            let a = arr[0]
+                .as_str()
+                .ok_or_else(|| TueTokenError::InvalidTokenizer("non-string merge part".into()))?;
+            let b = arr[1]
+                .as_str()
+                .ok_or_else(|| TueTokenError::InvalidTokenizer("non-string merge part".into()))?;
             Ok((a.to_string(), b.to_string()))
         }
-        _ => Err(TueTokenError::InvalidTokenizer("unsupported merge format".into())),
+        _ => Err(TueTokenError::InvalidTokenizer(
+            "unsupported merge format".into(),
+        )),
     }
 }
 
@@ -309,8 +324,8 @@ impl TueTokenizer {
                 }
             }
         }
-        let monotonic = (0..vocab_size)
-            .all(|id| produce_max[id] == 0 || produce_max[id] < consume_min[id]);
+        let monotonic =
+            (0..vocab_size).all(|id| produce_max[id] == 0 || produce_max[id] < consume_min[id]);
         let mut map = bpe::MergeMap::new_with_opts(&merges, true, false);
         let byte_fast = monotonic && map.init_byte_tables(&singleton, &merges, monotonic);
 
@@ -405,7 +420,7 @@ impl TueTokenizer {
         &self,
         text: &str,
         add_special_tokens: bool,
-    ) -> Result<(Vec<u32>, Vec<(usize, usize)>), TueTokenError> {
+    ) -> Result<EncodedOffsets, TueTokenError> {
         let mut out = Vec::with_capacity(text.len() / 3 + 8);
         let mut offsets = Vec::with_capacity(text.len() / 3 + 8);
 
@@ -486,12 +501,7 @@ impl TueTokenizer {
                     let ranges = pipe.chunk_ranges(text);
                     let bytes = text.as_bytes();
                     for (s, e) in ranges {
-                        self.push_chunk_with_offsets(
-                            &bytes[s..e],
-                            base_offset + s,
-                            out,
-                            offsets,
-                        );
+                        self.push_chunk_with_offsets(&bytes[s..e], base_offset + s, out, offsets);
                     }
                     return;
                 }
@@ -522,13 +532,23 @@ impl TueTokenizer {
             bpe::merge_bytes_into(chunk, &self.singleton_u32, &self.map, out);
             return;
         }
-        let orig_tokens: Vec<u32> = chunk.iter().map(|&b| self.singleton_u32[b as usize]).collect();
+        let orig_tokens: Vec<u32> = chunk
+            .iter()
+            .map(|&b| self.singleton_u32[b as usize])
+            .collect();
         let mut tokens = orig_tokens.clone();
         let mut ranks = Vec::new();
         let mut ntok = Vec::new();
         let mut src = Vec::new();
         let mut nrank = Vec::new();
-        if !bpe::merge(&mut tokens, &self.map, &mut ranks, &mut ntok, &mut src, &mut nrank) {
+        if !bpe::merge(
+            &mut tokens,
+            &self.map,
+            &mut ranks,
+            &mut ntok,
+            &mut src,
+            &mut nrank,
+        ) {
             tokens = orig_tokens;
             let mut scratch = bpe::CanonScratch::default();
             bpe::merge_canonical(&mut tokens, &self.map, &mut scratch);
@@ -572,7 +592,11 @@ impl TueTokenizer {
     }
 
     /// Count tokens for the given input text.
-    pub fn count_tokens(&self, text: &str, add_special_tokens: bool) -> Result<usize, TueTokenError> {
+    pub fn count_tokens(
+        &self,
+        text: &str,
+        add_special_tokens: bool,
+    ) -> Result<usize, TueTokenError> {
         Ok(self.encode(text, add_special_tokens)?.len())
     }
 
@@ -593,7 +617,10 @@ impl TueTokenizer {
     }
 
     pub fn is_special_token(&self, id: u32) -> bool {
-        self.special_skip_mask.get(id as usize).copied().unwrap_or(false)
+        self.special_skip_mask
+            .get(id as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Iterate over all `(id, token)` entries in the vocabulary.
@@ -678,7 +705,10 @@ pub(crate) fn match_fast_split_regex(raw_pat: &str) -> Option<pretok::Pretok> {
         {
             (false, r)
         } else {
-            (true, rest.strip_prefix(r"[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|")?)
+            (
+                true,
+                rest.strip_prefix(r"[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|")?,
+            )
         };
         let (dig_part, rest) = rest.split_once('|')?;
         let max_digits = parse_exact_digit_branch(dig_part)?;
@@ -704,7 +734,11 @@ pub(crate) fn match_fast_split_regex(raw_pat: &str) -> Option<pretok::Pretok> {
             (true, r)
         };
         if is_exact_ws_tail(rest) {
-            return Some(pretok::Pretok::Generic { max_digits, marks, no_nl });
+            return Some(pretok::Pretok::Generic {
+                max_digits,
+                marks,
+                no_nl,
+            });
         }
         return None;
     }
@@ -725,7 +759,10 @@ pub(crate) fn match_fast_split_regex(raw_pat: &str) -> Option<pretok::Pretok> {
     let max_digits = parse_exact_digit_branch(dig_part)?;
     let rest = rest.strip_prefix(r" ?[^\s\p{L}\p{N}]+[\r\n/]*|")?;
     if is_exact_ws_tail(rest) {
-        return Some(pretok::Pretok::CamelCase { contractions, max_digits });
+        return Some(pretok::Pretok::CamelCase {
+            contractions,
+            max_digits,
+        });
     }
     None
 }

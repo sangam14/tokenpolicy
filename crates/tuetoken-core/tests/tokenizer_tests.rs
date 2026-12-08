@@ -55,7 +55,10 @@ fn ignores_empty_added_token_content() {
         }));
     let bytes = serde_json::to_vec(&doc).unwrap();
     let tok = TueTokenizer::from_json_bytes(&bytes).unwrap();
-    assert_eq!(tok.encode("hello", true).unwrap(), tok.encode_ordinary("hello").unwrap());
+    assert_eq!(
+        tok.encode("hello", true).unwrap(),
+        tok.encode_ordinary("hello").unwrap()
+    );
 }
 
 #[test]
@@ -102,6 +105,9 @@ fn iter_vocab_and_token_bytes_expose_vocabulary() {
     assert_eq!(entries.len(), tok.vocab_size());
     let special_id = tok.token_to_id("<|endoftext|>").unwrap();
     assert!(entries.contains(&(special_id, "<|endoftext|>")));
-    assert_eq!(tok.token_bytes(special_id), Some(b"<|endoftext|>".as_slice()));
+    assert_eq!(
+        tok.token_bytes(special_id),
+        Some(b"<|endoftext|>".as_slice())
+    );
     assert_eq!(tok.token_bytes(u32::MAX), None);
 }

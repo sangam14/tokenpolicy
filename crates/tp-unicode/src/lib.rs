@@ -88,188 +88,137 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
-fn record_char_guard(
-    ch: char,
-    in_start: usize,
-    in_end: usize,
-    action: Action,
-    out: &mut String,
-    modified: &mut bool,
-    blocked: &mut bool,
-    count: &mut usize,
-    spans: &mut Vec<(usize, usize)>,
-    edits: &mut Vec<(usize, usize, usize, usize)>,
-) {
-    *count += 1;
-    let pos = out.len();
-    match action {
-        Action::Sanitize => {
-            *modified = true;
-            if spans.last().copied() != Some((pos, pos)) {
-                spans.push((pos, pos));
-            }
-            if let Some(last_edit) = edits.last_mut() {
-                if last_edit.1 == in_start && last_edit.2 == pos && last_edit.3 == pos {
-                    last_edit.1 = in_end;
-                    return;
+#[derive(Default)]
+struct KindStats {
+    count: usize,
+    spans: Vec<(usize, usize)>,
+}
+
+struct GuardState {
+    out: String,
+    modified: bool,
+    blocked: bool,
+    edits: Vec<(usize, usize, usize, usize)>,
+    stats: [KindStats; 4],
+}
+
+impl GuardState {
+    fn new(capacity: usize) -> Self {
+        Self {
+            out: String::with_capacity(capacity),
+            modified: false,
+            blocked: false,
+            edits: Vec::new(),
+            stats: Default::default(),
+        }
+    }
+
+    fn record(&mut self, slot: usize, ch: char, in_start: usize, in_end: usize, action: Action) {
+        let stat = &mut self.stats[slot];
+        stat.count += 1;
+        let pos = self.out.len();
+        match action {
+            Action::Sanitize => {
+                self.modified = true;
+                if stat.spans.last().copied() != Some((pos, pos)) {
+                    stat.spans.push((pos, pos));
                 }
+                if let Some(last_edit) = self.edits.last_mut() {
+                    if last_edit.1 == in_start && last_edit.2 == pos && last_edit.3 == pos {
+                        last_edit.1 = in_end;
+                        return;
+                    }
+                }
+                self.edits.push((in_start, in_end, pos, pos));
             }
-            edits.push((in_start, in_end, pos, pos));
-        }
-        Action::Block => {
-            *blocked = true;
-            out.push(ch);
-            spans.push((pos, out.len()));
-        }
-        Action::Warn => {
-            out.push(ch);
-            spans.push((pos, out.len()));
-        }
-        Action::Allow => {
-            out.push(ch);
+            Action::Block => {
+                self.blocked = true;
+                self.out.push(ch);
+                stat.spans.push((pos, self.out.len()));
+            }
+            Action::Warn => {
+                self.out.push(ch);
+                stat.spans.push((pos, self.out.len()));
+            }
+            Action::Allow => {
+                self.out.push(ch);
+            }
         }
     }
 }
 
 pub fn run_guards(input: &str, cfg: &GuardConfig) -> GuardReport {
-    let mut out = String::with_capacity(input.len());
-    let mut modified = false;
-    let mut blocked = false;
-    let mut edits = Vec::new();
-
-    let mut zw_count = 0usize;
-    let mut zw_spans = Vec::new();
-    let mut bidi_count = 0usize;
-    let mut bidi_spans = Vec::new();
-    let mut ctrl_count = 0usize;
-    let mut ctrl_spans = Vec::new();
-    let mut comb_excess = 0usize;
-    let mut comb_spans = Vec::new();
+    let mut state = GuardState::new(input.len());
     let mut combining_run = 0usize;
 
     for (in_start, ch) in input.char_indices() {
         let in_end = in_start + ch.len_utf8();
         if is_zero_width(ch) {
-            record_char_guard(
-                ch,
-                in_start,
-                in_end,
-                cfg.zero_width,
-                &mut out,
-                &mut modified,
-                &mut blocked,
-                &mut zw_count,
-                &mut zw_spans,
-                &mut edits,
-            );
+            state.record(0, ch, in_start, in_end, cfg.zero_width);
             continue;
         }
-
         if is_bidi_override(ch) {
-            record_char_guard(
-                ch,
-                in_start,
-                in_end,
-                cfg.bidi_override,
-                &mut out,
-                &mut modified,
-                &mut blocked,
-                &mut bidi_count,
-                &mut bidi_spans,
-                &mut edits,
-            );
+            state.record(1, ch, in_start, in_end, cfg.bidi_override);
             continue;
         }
-
         if is_disallowed_control(ch) {
-            record_char_guard(
-                ch,
-                in_start,
-                in_end,
-                cfg.control_chars,
-                &mut out,
-                &mut modified,
-                &mut blocked,
-                &mut ctrl_count,
-                &mut ctrl_spans,
-                &mut edits,
-            );
+            state.record(2, ch, in_start, in_end, cfg.control_chars);
             continue;
         }
-
         if is_combining_mark(ch) {
             combining_run += 1;
             if combining_run > cfg.max_combining_marks {
-                record_char_guard(
-                    ch,
-                    in_start,
-                    in_end,
-                    cfg.excessive_combining,
-                    &mut out,
-                    &mut modified,
-                    &mut blocked,
-                    &mut comb_excess,
-                    &mut comb_spans,
-                    &mut edits,
-                );
+                state.record(3, ch, in_start, in_end, cfg.excessive_combining);
                 continue;
             }
-            out.push(ch);
+            state.out.push(ch);
             continue;
         }
-
         combining_run = 0;
-        out.push(ch);
+        state.out.push(ch);
     }
 
-    let mut findings = Vec::new();
-    let mut push_finding =
-        |kind: GuardKind, action: Action, count: usize, spans: Vec<(usize, usize)>, label: &str| {
-            if count > 0 && action != Action::Allow {
-                findings.push(GuardFinding {
-                    kind,
-                    action,
-                    count,
-                    spans,
-                    message: format!("Detected {count} {label}"),
-                });
-            }
-        };
+    let meta = [
+        (
+            GuardKind::ZeroWidth,
+            cfg.zero_width,
+            "zero-width/invisible character(s)",
+        ),
+        (
+            GuardKind::BidiOverride,
+            cfg.bidi_override,
+            "bidirectional override character(s)",
+        ),
+        (
+            GuardKind::ControlChar,
+            cfg.control_chars,
+            "disallowed control character(s)",
+        ),
+        (
+            GuardKind::ExcessiveCombining,
+            cfg.excessive_combining,
+            "excessive combining mark(s)",
+        ),
+    ];
 
-    push_finding(
-        GuardKind::ZeroWidth,
-        cfg.zero_width,
-        zw_count,
-        zw_spans,
-        "zero-width/invisible character(s)",
-    );
-    push_finding(
-        GuardKind::BidiOverride,
-        cfg.bidi_override,
-        bidi_count,
-        bidi_spans,
-        "bidirectional override character(s)",
-    );
-    push_finding(
-        GuardKind::ControlChar,
-        cfg.control_chars,
-        ctrl_count,
-        ctrl_spans,
-        "disallowed control character(s)",
-    );
-    push_finding(
-        GuardKind::ExcessiveCombining,
-        cfg.excessive_combining,
-        comb_excess,
-        comb_spans,
-        "excessive combining mark(s)",
-    );
+    let mut findings = Vec::new();
+    for (stat, (kind, action, label)) in state.stats.into_iter().zip(meta) {
+        if stat.count > 0 && action != Action::Allow {
+            findings.push(GuardFinding {
+                kind,
+                action,
+                count: stat.count,
+                spans: stat.spans,
+                message: format!("Detected {} {label}", stat.count),
+            });
+        }
+    }
 
     GuardReport {
-        text: out,
-        modified,
-        blocked,
+        text: state.out,
+        modified: state.modified,
+        blocked: state.blocked,
         findings,
-        edits,
+        edits: state.edits,
     }
 }
